@@ -98,19 +98,13 @@ object OrientationOverlayController {
     /** 无障碍服务检测到前台应用变化时调用；服务未运行时直接忽略。 */
     fun applyForeground(context: Context, packageName: String) {
         if (!state.value.running) return
-        if (state.value.foregroundPackage == packageName) return
-        val intent = Intent(context, OrientationOverlayService::class.java)
-            .setAction(ACTION_FOREGROUND)
-            .putExtra(EXTRA_PACKAGE, packageName)
-        runCatching { context.startService(intent) }
+        OrientationOverlayService.updateForeground(packageName)
     }
 
     /** 修改或删除规则后，让正在运行的服务立刻重新读取规则。 */
     fun refresh(context: Context) {
         if (!state.value.running) return
-        val intent = Intent(context, OrientationOverlayService::class.java)
-            .setAction(ACTION_REFRESH)
-        runCatching { context.startService(intent) }
+        OrientationOverlayService.refreshRules()
     }
 
     fun stop(context: Context) {
@@ -125,6 +119,21 @@ class OrientationOverlayService : Service() {
     companion object {
         private const val CHANNEL_ID = "orientation_overlay"
         private const val NOTIFICATION_ID = 4301
+
+        @Volatile
+        internal var instance: OrientationOverlayService? = null
+
+        internal fun updateForeground(packageName: String) {
+            instance?.let { service ->
+                service.handler.post { service.applyForegroundPackage(packageName) }
+            }
+        }
+
+        internal fun refreshRules() {
+            instance?.let { service ->
+                service.handler.post { service.refreshRulesNow() }
+            }
+        }
     }
 
     private var windowManager: WindowManager? = null
@@ -140,21 +149,7 @@ class OrientationOverlayService : Service() {
             if (!OrientationAccessibilityService.isEnabled(this@OrientationOverlayService) &&
                 foregroundPackage != null
             ) {
-                foregroundPackage = null
-                rules = OrientationRules.load(this@OrientationOverlayService)
-                orientation = defaultOrientation
-                if (showOrUpdateOverlay()) {
-                    runCatching {
-                        startForeground(NOTIFICATION_ID, buildNotification())
-                    }
-                    OrientationOverlayController.publish(
-                        OrientationOverlayState(
-                            running = true,
-                            orientation = defaultOrientation,
-                            effectiveOrientation = orientation,
-                        ),
-                    )
-                }
+                refreshRulesNow()
             }
             handler.postDelayed(this, 3000L)
         }
@@ -162,6 +157,7 @@ class OrientationOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         windowManager = getSystemService(WINDOW_SERVICE) as? WindowManager
         rules = OrientationRules.load(this)
         createChannel()
@@ -234,6 +230,40 @@ class OrientationOverlayService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun applyForegroundPackage(packageName: String) {
+        if (packageName == foregroundPackage) return
+        foregroundPackage = packageName
+        rules = OrientationRules.load(this)
+        applyEffectiveOrientation()
+    }
+
+    private fun refreshRulesNow() {
+        rules = OrientationRules.load(this)
+        if (!OrientationAccessibilityService.isEnabled(this)) {
+            foregroundPackage = null
+        }
+        applyEffectiveOrientation()
+    }
+
+    private fun applyEffectiveOrientation() {
+        orientation = OrientationRules.optionValue(rules, foregroundPackage) ?: defaultOrientation
+        if (!showOrUpdateOverlay()) return
+        runCatching { startForeground(NOTIFICATION_ID, buildNotification()) }
+        BackgroundTaskRegistry.update(OrientationOverlayController.TASK_ID) { task ->
+            task.copy(
+                detail = OrientationOption.fromValue(orientation)?.label ?: "自定义方向",
+            )
+        }
+        OrientationOverlayController.publish(
+            OrientationOverlayState(
+                running = true,
+                orientation = defaultOrientation,
+                foregroundPackage = foregroundPackage,
+                effectiveOrientation = orientation,
+            ),
+        )
+    }
+
     private fun showOrUpdateOverlay(): Boolean {
         val manager = windowManager ?: return false
         val existing = overlay
@@ -295,6 +325,7 @@ class OrientationOverlayService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(accessibilityWatch)
+        instance = null
         removeOverlay()
         BackgroundTaskRegistry.remove(OrientationOverlayController.TASK_ID)
         OrientationOverlayController.publish(OrientationOverlayState(false))
