@@ -166,6 +166,9 @@ class OrientationOverlayService : Service() {
             }
         }
         rules = OrientationRules.load(this)
+        if (!OrientationAccessibilityService.isEnabled(this)) {
+            foregroundPackage = null
+        }
         orientation = OrientationRules.optionValue(rules, foregroundPackage) ?: defaultOrientation
         startForeground(NOTIFICATION_ID, buildNotification())
         if (!Settings.canDrawOverlays(this)) {

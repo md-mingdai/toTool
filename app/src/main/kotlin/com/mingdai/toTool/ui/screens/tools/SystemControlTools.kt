@@ -1,6 +1,5 @@
 package com.mingdai.toTool.ui.screens.tools
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -464,16 +463,8 @@ private fun queryOrientationApps(context: Context): List<OrientationApp> {
     }.getOrDefault(emptyList())
 }
 
-private fun isOrientationAccessibilityEnabled(context: Context): Boolean {
-    val expected = ComponentName(context, OrientationAccessibilityService::class.java)
-    val enabled = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-    ) ?: return false
-    return enabled.split(':')
-        .mapNotNull { ComponentName.unflattenFromString(it) }
-        .any { it == expected }
-}
+private fun isOrientationAccessibilityEnabled(context: Context): Boolean =
+    OrientationAccessibilityService.isEnabled(context)
 
 @Composable
 fun GlobalOrientationTool(padding: PaddingValues) {
