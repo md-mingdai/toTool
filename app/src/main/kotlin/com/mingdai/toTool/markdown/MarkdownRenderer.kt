@@ -5,6 +5,7 @@ import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 import org.commonmark.Extension
 import org.commonmark.ext.autolink.AutolinkExtension
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
@@ -608,6 +609,81 @@ private fun normalizeTables(markdown: String): String {
     return out.joinToString("\n")
 }
 
+private const val BareImageUrlPattern =
+    """https?://\S+?\.(?:png|jpe?g|gif|webp|svg|bmp|avif|ico)(?:[?#]\S*)?"""
+private val BareImageLine = Regex("""^($BareImageUrlPattern)$""", RegexOption.IGNORE_CASE)
+private val BareImageTitleLine =
+    Regex("""^($BareImageUrlPattern)\s+"([^"]*)"$""", RegexOption.IGNORE_CASE)
+private val BareLinkedImageLine =
+    Regex("""^($BareImageUrlPattern)\]\((\S+)\)$""", RegexOption.IGNORE_CASE)
+
+/**
+ * 很多文档直接粘贴图片地址；CommonMark 只会把它变成链接。这里把独占一段的
+ * 图片地址当作图片渲染，并兼容 URL 后跟标题以及被误删了开头的链接式图片。
+ */
+private fun normalizeBareImageUrls(markdown: String): String {
+    if (!markdown.contains("://")) return markdown
+    val lines = markdown.split('\n')
+    var inFence = false
+    var fenceMarker = ""
+    val out = StringBuilder(markdown.length)
+    for (index in lines.indices) {
+        val line = lines[index]
+        val trimmed = line.trim()
+        val marker = when {
+            trimmed.startsWith("```") -> "```"
+            trimmed.startsWith("~~~") -> "~~~"
+            else -> null
+        }
+        var converted = line
+        if (inFence) {
+            if (marker == fenceMarker) inFence = false
+        } else if (marker != null) {
+            inFence = true
+            fenceMarker = marker
+        } else if (line == trimmed &&
+            (index == 0 || lines[index - 1].isBlank()) &&
+            (index == lines.lastIndex || lines[index + 1].isBlank())
+        ) {
+            converted = convertBareImageLine(trimmed) ?: line
+        }
+        out.append(converted)
+        if (index != lines.lastIndex) out.append('\n')
+    }
+    return out.toString()
+}
+
+private fun convertBareImageLine(line: String): String? {
+    BareImageTitleLine.matchEntire(line)?.let { match ->
+        val url = match.groupValues[1]
+        val title = match.groupValues[2].replace('"', '\'')
+        return "![${imageAltFromUrl(url)}]($url \"$title\")"
+    }
+    BareLinkedImageLine.matchEntire(line)?.let { match ->
+        val url = match.groupValues[1]
+        val target = match.groupValues[2]
+        if (target.startsWith("javascript:", ignoreCase = true)) return null
+        return "[![${imageAltFromUrl(url)}]($url)]($target)"
+    }
+    BareImageLine.matchEntire(line)?.let { match ->
+        val url = match.groupValues[1]
+        return "![${imageAltFromUrl(url)}]($url)"
+    }
+    return null
+}
+
+private fun imageAltFromUrl(url: String): String {
+    val file = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
+    val name = file.substringBeforeLast('.', file)
+    val decoded = runCatching { URLDecoder.decode(name, "UTF-8") }.getOrDefault(name)
+    return decoded
+        .replace('[', ' ')
+        .replace(']', ' ')
+        .replace('"', ' ')
+        .trim()
+        .ifEmpty { "图片" }
+}
+
 private fun isTableRow(line: String): Boolean = line.contains('|')
 
 private fun isTableDivider(line: String): Boolean {
@@ -837,7 +913,7 @@ private fun isTableDivider(line: String): Boolean {
                 .escapeHtml(true)
                 .sanitizeUrls(true)
                 .build()
-            val normalized = normalizeTables(markdown)
+            val normalized = normalizeBareImageUrls(normalizeTables(markdown))
             val mathMarkers = normalized.indexOf('$') >= 0 ||
                 normalized.contains("\\(") || normalized.contains("\\[")
             val mathProtection = if (mathMarkers) {
