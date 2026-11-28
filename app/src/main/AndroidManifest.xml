@@ -260,6 +260,17 @@
                 android:value="orientation_overlay" />
         </service>
 
+        <!-- 提词器悬浮窗：切到其他应用后继续滚动。 -->
+        <service
+            android:name=".teleprompter.TeleprompterOverlayService"
+            android:exported="false"
+            android:label="悬浮提词器"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="teleprompter_overlay" />
+        </service>
+
         <!-- 隐藏系统通知：通过通知使用权把选中的通知 snooze 数年，可本地恢复。 -->
         <service
             android:name=".notification.NotificationHiderService"

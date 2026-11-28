@@ -4,7 +4,7 @@
 
 # toTool
 
-一款面向 Android 的本地工具箱：79 个日常、文本、计算、设备、图片、媒体与高级工具，加上格式转换、条码处理、方程求解、函数绘图和隔空闪传。界面采用 Miuix（HyperOS 风格），所有处理都在本机完成，不收集数据、不需要账号。
+一款面向 Android 的本地工具箱：80 个日常、文本、计算、设备、图片、媒体与高级工具，加上格式转换、条码处理、方程求解、函数绘图和隔空闪传。界面采用 Miuix（HyperOS 风格），所有处理都在本机完成，不收集数据、不需要账号。
 
 [![Author](https://img.shields.io/badge/Author-mingdai-green)](https://github.com/md-mingdai) [![Repo](https://img.shields.io/badge/github-repo-blue?logo=github)](https://github.com/md-mingdai/toTool) [![License](https://img.shields.io/badge/License-GPL--3.0-red)](./LICENSE) [![Version](https://img.shields.io/badge/Version-1.3.2-blue)](https://github.com/md-mingdai/toTool/actions)
 
@@ -122,12 +122,18 @@
 - 原始 HTML 会按普通文本显示，预览和导出使用本地打包的解析器与高亮脚本；远程图片需要联网加载。
 - 导出图片和单文件 HTML 时都会显示当前任务、阶段详情和进度；远程图片可在 HTML 中保留 URL 或下载为 Base64。
 
+### 提词器
+
+- 稿件保存在本机，可按标题、正文或标签搜索，并提供「最近 / 全部 / 收藏」三种视图。
+- 编辑页支持标题、标签和正文，可从本地导入文本稿件；播放页可调滚动速度、字号和镜像显示。
+- 悬浮提词窗口可拖动、暂停/继续和调速度/字号，需要「显示在其他应用上层」权限；切换应用后仍可通过前台服务继续显示。
+
 ### 内置工具
 
 | 分类 | 工具 |
 | --- | --- |
 | 日常工具 | 条码处理、颜色选择器、秒表、手电筒 / SOS、分贝仪、尺子、指南针、量角器、简易画板、时间屏幕、比赛记分牌、倒数日 |
-| 文本工具 | 字符统计、大小写转换、密码生成（传感器 / 绘制熵源）、UUID、Base64、Unicode 编解码、Markdown 渲染、哈希、JSON 格式化、URL 编解码 |
+| 文本工具 | 字符统计、大小写转换、密码生成（传感器 / 绘制熵源）、UUID、Base64、Unicode 编解码、Markdown 渲染、提词器、哈希、JSON 格式化、URL 编解码 |
 | 计算工具 | 单位换算、进制转换、百分比、日期计算、贷款计算、方程求解、函数绘图、LaTeX 渲染 |
 | 设备工具 | 设备信息、电池、耗电测试、网络、传感器、水平仪、金属探测器、振动器、自定义快捷方式、Shizuku Shell、应用管理、视频壁纸、屏幕坏点检测、电量伪装、DPI 修改、高级重启、系统界面调节工具、全局方向调节 |
 | 图片工具 | 图片压缩、黑白滤镜、像素化、文字水印、毛玻璃、圆角矩形、图片唱片、纯色图制作、九宫格切图、图片文字化、图片转素描、图片取色、图片 Base64 互转 |
@@ -176,7 +182,7 @@
 | `REQUEST_INSTALL_PACKAGES` | 安装 APKS / XAPK / APKM |
 | 媒体读取权限 | 格式转换与媒体工具读取用户选择的媒体 |
 | `MANAGE_EXTERNAL_STORAGE` | 读取真实壁纸；隔空闪传浏览 / 上传 / 下载手机文件 |
-| `SYSTEM_ALERT_WINDOW` | 弱网助手悬浮窗 |
+| `SYSTEM_ALERT_WINDOW` | 弱网助手悬浮窗；提词器悬浮窗 |
 | `POST_NOTIFICATIONS` / 前台服务 | 弱网助手运行状态通知 |
 | 通知使用权 | 通知管理：隐藏、提取和导出通知（在系统设置中手动授权） |
 | `READ_PHONE_STATE` / `READ_PHONE_NUMBERS` / `MANAGE_OWN_CALLS` | 模拟来电：注册系统通话账户并显示来电 |
