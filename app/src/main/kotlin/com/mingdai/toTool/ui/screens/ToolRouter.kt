@@ -27,6 +27,7 @@ import com.mingdai.toTool.ui.components.setSystemBarsHidden
 import com.mingdai.toTool.system.SystemUiDemoLauncher
 import com.mingdai.toTool.ui.screens.tools.AdvancedRebootTool
 import com.mingdai.toTool.ui.screens.tools.BatterySpoofTool
+import com.mingdai.toTool.ui.screens.tools.BatteryDrainTool
 import com.mingdai.toTool.ui.screens.tools.DpiTool
 import com.mingdai.toTool.ui.screens.tools.GlobalOrientationTool
 import com.mingdai.toTool.ui.screens.tools.ImageAsciiTool
@@ -253,6 +254,7 @@ fun ToolRouter(navController: NavHostController, toolId: String) {
             "dev_gacha" -> GachaLinkTool(padding)
             "dev_device" -> DeviceInfoTool(padding)
             "dev_battery" -> BatteryTool(padding)
+            "dev_battery_test" -> BatteryDrainTool(padding)
             "dev_network" -> NetworkTool(padding)
             "dev_sensor" -> SensorListTool(padding)
             "dev_level" -> SpiritLevelTool(padding)

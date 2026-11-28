@@ -8,6 +8,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.BatteryFull
+import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.Brightness5
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.BatteryChargingFull
@@ -137,6 +138,7 @@ object ToolRegistry {
         Tool("dev_gacha", "米游记录获取", "通过 Shizuku 从系统日志提取米游抽卡记录链接", ToolCategory.ADVANCED, Icons.Filled.SportsEsports),
         Tool("dev_device", "设备信息", "机型、系统与硬件信息", ToolCategory.DEVICE, Icons.Filled.PhoneAndroid),
         Tool("dev_battery", "电池信息", "电量、状态与温度", ToolCategory.DEVICE, Icons.Filled.BatteryFull),
+        Tool("dev_battery_test", "耗电测试", "组合屏幕、CPU、GPU 等负载测试耗电速度与温度", ToolCategory.DEVICE, Icons.Filled.BatteryAlert),
         Tool("dev_network", "网络信息", "连接类型与本地 IP", ToolCategory.DEVICE, Icons.Filled.Wifi),
         Tool("dev_sensor", "传感器列表", "列出设备可用传感器", ToolCategory.DEVICE, Icons.Filled.Sensors),
         Tool("dev_level", "水平仪", "气泡水平仪与倾角", ToolCategory.DEVICE, Icons.Filled.LinearScale),
