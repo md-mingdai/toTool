@@ -44,11 +44,14 @@ class ScreenCastService : Service() {
     private var reader: ImageReader? = null
     private var server: ScreenCastServer? = null
     private var audio: ScreenAudioCapture? = null
+    private var displayManager: DisplayManager? = null
+    private var displayListener: DisplayManager.DisplayListener? = null
     private var lastFrameAt = 0L
     private val stopping = AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
+        displayManager = getSystemService(DisplayManager::class.java)
         createChannel()
     }
 
@@ -92,6 +95,17 @@ class ScreenCastService : Service() {
             },
             handler,
         )
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == android.view.Display.DEFAULT_DISPLAY && projection != null) {
+                    handler.post { restartCapture() }
+                }
+            }
+        }
+        displayListener = listener
+        displayManager?.registerDisplayListener(listener, handler)
 
         val newServer = ScreenCastServer()
         val port = newServer.start()
@@ -167,6 +181,9 @@ class ScreenCastService : Service() {
 
     private fun restartCapture() {
         val mediaProjection = projection ?: return
+        val (width, height) = captureSize()
+        val current = ScreenCastController.state.value
+        if (display != null && width == current.width && height == current.height) return
         runCatching { display?.release() }
         runCatching { reader?.close() }
         display = null
@@ -233,6 +250,10 @@ class ScreenCastService : Service() {
 
     private fun stopEverything() {
         if (!stopping.compareAndSet(false, true)) return
+        displayListener?.let { listener ->
+            runCatching { displayManager?.unregisterDisplayListener(listener) }
+        }
+        displayListener = null
         ScreenCastController.publish(ScreenCastState(error = ScreenCastController.state.value.error))
         ScreenCastController.clearFrames()
         ScreenCastController.resetClients()
@@ -252,6 +273,10 @@ class ScreenCastService : Service() {
 
     override fun onDestroy() {
         stopping.set(false)
+        displayListener?.let { listener ->
+            runCatching { displayManager?.unregisterDisplayListener(listener) }
+        }
+        displayListener = null
         audio?.stop()
         audio = null
         runCatching { display?.release() }
