@@ -627,7 +627,12 @@ private fun TeleprompterPlayer(
                 onPlaying(false)
                 break
             }
-            scrollState.scrollTo(scrollState.value + step.toInt())
+            val target = if (max > 0) {
+                (scrollState.value + step.toInt()).coerceAtMost(max)
+            } else {
+                scrollState.value + step.toInt()
+            }
+            scrollState.scrollTo(target)
         }
     }
 
