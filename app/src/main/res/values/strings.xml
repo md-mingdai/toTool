@@ -83,6 +83,8 @@
     <string name="countdown_widget_empty_hint">点按添加</string>
     <string name="countdown_widget_none_selected">未选择桌面日程</string>
     <string name="countdown_widget_none_selected_hint">在倒数日里开启「显示到桌面」</string>
+    <string name="orientation_accessibility_label">分应用方向</string>
+    <string name="orientation_accessibility_description">只读取当前前台应用的包名，用于在全局方向调节中套用分应用方向规则；不读取页面内容。</string>
     <string name="countdown_widget_today">今天</string>
     <string name="countdown_widget_days_after">天后</string>
     <string name="countdown_widget_days_before">天前</string>

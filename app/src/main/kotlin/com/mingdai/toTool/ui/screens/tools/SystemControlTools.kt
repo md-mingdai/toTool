@@ -1,5 +1,6 @@
 package com.mingdai.toTool.ui.screens.tools
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -12,7 +13,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,7 +35,9 @@ import com.mingdai.toTool.permission.HighPermissionManager
 import com.mingdai.toTool.permission.HighPermissionStatus
 import com.mingdai.toTool.permission.HighPermissionStrategy
 import com.mingdai.toTool.system.OrientationOption
+import com.mingdai.toTool.system.OrientationAccessibilityService
 import com.mingdai.toTool.system.OrientationOverlayController
+import com.mingdai.toTool.system.OrientationRules
 import com.mingdai.toTool.ui.components.AppDialog
 import com.mingdai.toTool.ui.components.HintText
 import com.mingdai.toTool.ui.components.MessageCard
@@ -437,16 +443,65 @@ fun AdvancedRebootTool(padding: PaddingValues) {
 
 /* ─────────────────────────── 全局方向调节 ─────────────────────────── */
 
+private data class OrientationApp(val packageName: String, val label: String)
+
+private fun queryOrientationApps(context: Context): List<OrientationApp> {
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    return runCatching {
+        context.packageManager.queryIntentActivities(intent, 0)
+            .asSequence()
+            .map { info ->
+                OrientationApp(
+                    packageName = info.activityInfo.packageName,
+                    label = info.loadLabel(context.packageManager).toString()
+                        .ifBlank { info.activityInfo.packageName },
+                )
+            }
+            .filter { it.packageName != context.packageName }
+            .distinctBy { it.packageName }
+            .sortedBy { it.label.lowercase() }
+            .toList()
+    }.getOrDefault(emptyList())
+}
+
+private fun isOrientationAccessibilityEnabled(context: Context): Boolean {
+    val expected = ComponentName(context, OrientationAccessibilityService::class.java)
+    val enabled = Settings.Secure.getString(
+        context.contentResolver,
+        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+    ) ?: return false
+    return enabled.split(':')
+        .mapNotNull { ComponentName.unflattenFromString(it) }
+        .any { it == expected }
+}
+
 @Composable
 fun GlobalOrientationTool(padding: PaddingValues) {
     val context = LocalContext.current
     val state by OrientationOverlayController.state.collectAsState()
     var overlayAllowed by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var selected by rememberSaveable { mutableStateOf(OrientationOption.FORCE_PORTRAIT) }
+    var rules by remember { mutableStateOf(OrientationRules.load(context)) }
+    val apps = remember { queryOrientationApps(context) }
+    val appLabels = remember(apps) { apps.associate { it.packageName to it.label } }
+    val filteredApps = remember(apps, appQuery) {
+        val q = appQuery.trim()
+        if (q.isEmpty()) apps else apps.filter {
+            it.label.contains(q, ignoreCase = true) ||
+                it.packageName.contains(q, ignoreCase = true)
+        }
+    }
+    var appQuery by remember { mutableStateOf("") }
+    var appPickerOpen by remember { mutableStateOf(false) }
+    var ruleTarget by remember { mutableStateOf<OrientationApp?>(null) }
+    var accessibilityEnabled by remember {
+        mutableStateOf(isOrientationAccessibilityEnabled(context))
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
             overlayAllowed = Settings.canDrawOverlays(context)
+            accessibilityEnabled = isOrientationAccessibilityEnabled(context)
             delay(800)
         }
     }
@@ -556,9 +611,208 @@ fun GlobalOrientationTool(padding: PaddingValues) {
                 }
             }
         }
+        SectionLabel("分应用方向")
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    if (accessibilityEnabled) "分应用检测已开启" else "需要开启无障碍服务",
+                    style = MiuixTheme.textStyles.body1,
+                    color = if (accessibilityEnabled) MiuixTheme.colorScheme.primary
+                    else MiuixTheme.colorScheme.error,
+                )
+                Text(
+                    "只读取当前前台应用的包名，不读取页面内容；关闭无障碍后所有应用都使用全局方向。",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                if (state.running) {
+                    val foreground = state.foregroundPackage
+                        ?.let { appLabels[it] ?: it }
+                        ?: "未检测"
+                    Text(
+                        "当前前台：$foreground · 生效：${state.effectiveOption?.label ?: "默认"}",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                if (!accessibilityEnabled) {
+                    SecondaryButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            }.onFailure {
+                                Toast.makeText(context, "无法打开无障碍设置", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("开启无障碍服务") }
+                }
+            }
+        }
+        rules.entries.sortedBy { appLabels[it.key] ?: it.key }.forEach { (packageName, value) ->
+            val label = appLabels[packageName] ?: packageName
+            val option = OrientationOption.fromValue(value)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    ruleTarget = apps.firstOrNull { it.packageName == packageName }
+                        ?: OrientationApp(packageName, label)
+                },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(label, style = MiuixTheme.textStyles.body1)
+                        Text(
+                            packageName,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Text(
+                            "方向：${option?.label ?: "未知"}",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(
+                        "清除",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.error,
+                        modifier = Modifier
+                            .clickable {
+                                val next = rules - packageName
+                                OrientationRules.save(context, next)
+                                rules = next
+                                OrientationOverlayController.refresh(context)
+                            }
+                            .padding(8.dp),
+                    )
+                }
+            }
+        }
+        SecondaryButton(
+            onClick = {
+                appQuery = ""
+                appPickerOpen = true
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("添加应用规则") }
+        HintText("分应用方向需要开启无障碍服务，并让全局方向保持启用；应用切换时自动套用对应规则。")
+
         state.detail?.let {
             MessageCard("悬浮窗方向控制", it, MiuixTheme.colorScheme.errorContainer, MiuixTheme.colorScheme.onErrorContainer)
         }
         HintText("方向由不可见悬浮窗向 WindowManager 申请；停止后恢复系统自动旋转。部分 ROM 可能忽略这类方向请求。")
+    }
+
+    AppDialog(
+        show = appPickerOpen,
+        title = "选择应用",
+        onDismiss = { appPickerOpen = false },
+        confirmText = null,
+        dismissText = "取消",
+    ) {
+        TextField(
+            value = appQuery,
+            onValueChange = { appQuery = it },
+            label = "搜索应用",
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (filteredApps.isEmpty()) {
+            HintText("没有找到应用。")
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                items(filteredApps, key = { it.packageName }) { app ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                appPickerOpen = false
+                                ruleTarget = app
+                            }
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(app.label, style = MiuixTheme.textStyles.body1)
+                            Text(
+                                app.packageName,
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val target = ruleTarget
+    AppDialog(
+        show = target != null,
+        title = target?.let { "方向 · ${it.label}" } ?: "分应用方向",
+        onDismiss = { ruleTarget = null },
+        confirmText = null,
+        dismissText = "关闭",
+    ) {
+        if (target != null) {
+            Text(
+                "这个应用切换到前台时使用的方向；没有规则的包使用全局方向。",
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            val current = rules[target.packageName]
+            OrientationOption.entries.forEach { option ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val next = rules + (target.packageName to option.value)
+                            OrientationRules.save(context, next)
+                            rules = next
+                            ruleTarget = null
+                            OrientationOverlayController.refresh(context)
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(option.label, style = MiuixTheme.textStyles.body1)
+                                Text(
+                                    option.subtitle,
+                                    style = MiuixTheme.textStyles.footnote2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                            if (current == option.value) {
+                                Text(
+                                    "已选",
+                                    style = MiuixTheme.textStyles.footnote2,
+                                    color = MiuixTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                )
+            }
+            SecondaryButton(
+                onClick = {
+                    val next = rules - target.packageName
+                    OrientationRules.save(context, next)
+                    rules = next
+                    ruleTarget = null
+                    OrientationOverlayController.refresh(context)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("使用全局设置") }
+        }
     }
 }

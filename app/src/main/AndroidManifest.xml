@@ -260,6 +260,20 @@
                 android:value="orientation_overlay" />
         </service>
 
+        <!-- 分应用方向：只读取前台应用包名。 -->
+        <service
+            android:name=".system.OrientationAccessibilityService"
+            android:exported="false"
+            android:label="@string/orientation_accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/orientation_accessibility" />
+        </service>
+
         <!-- 提词器悬浮窗：切到其他应用后继续滚动。 -->
         <service
             android:name=".teleprompter.TeleprompterOverlayService"

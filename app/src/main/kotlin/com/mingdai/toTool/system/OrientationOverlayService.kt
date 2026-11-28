@@ -50,15 +50,21 @@ data class OrientationOverlayState(
     val running: Boolean,
     val orientation: Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
     val detail: String? = null,
+    val foregroundPackage: String? = null,
+    val effectiveOrientation: Int? = null,
 ) {
     val option: OrientationOption? get() = OrientationOption.fromValue(orientation)
+    val effectiveOption: OrientationOption? get() = OrientationOption.fromValue(effectiveOrientation ?: orientation)
 }
 
 object OrientationOverlayController {
     const val ACTION_START = "com.mingdai.toTool.orientation.START"
     const val ACTION_UPDATE = "com.mingdai.toTool.orientation.UPDATE"
+    const val ACTION_FOREGROUND = "com.mingdai.toTool.orientation.FOREGROUND"
+    const val ACTION_REFRESH = "com.mingdai.toTool.orientation.REFRESH"
     const val ACTION_STOP = "com.mingdai.toTool.orientation.STOP"
     const val EXTRA_ORIENTATION = "orientation"
+    const val EXTRA_PACKAGE = "package"
     const val TOOL_ID = "dev_orientation"
     const val TASK_ID = "orientation"
 
@@ -87,6 +93,24 @@ object OrientationOverlayController {
         )
     }
 
+    /** 无障碍服务检测到前台应用变化时调用；服务未运行时直接忽略。 */
+    fun applyForeground(context: Context, packageName: String) {
+        if (!state.value.running) return
+        if (state.value.foregroundPackage == packageName) return
+        val intent = Intent(context, OrientationOverlayService::class.java)
+            .setAction(ACTION_FOREGROUND)
+            .putExtra(EXTRA_PACKAGE, packageName)
+        runCatching { context.startService(intent) }
+    }
+
+    /** 修改或删除规则后，让正在运行的服务立刻重新读取规则。 */
+    fun refresh(context: Context) {
+        if (!state.value.running) return
+        val intent = Intent(context, OrientationOverlayService::class.java)
+            .setAction(ACTION_REFRESH)
+        runCatching { context.startService(intent) }
+    }
+
     fun stop(context: Context) {
         context.stopService(Intent(context, OrientationOverlayService::class.java))
         BackgroundTaskRegistry.remove(TASK_ID)
@@ -104,11 +128,15 @@ class OrientationOverlayService : Service() {
     private var windowManager: WindowManager? = null
     private var overlay: View? = null
     private var params: WindowManager.LayoutParams? = null
+    private var defaultOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var orientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private var foregroundPackage: String? = null
+    private var rules: Map<String, Int> = emptyMap()
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as? WindowManager
+        rules = OrientationRules.load(this)
         createChannel()
     }
 
@@ -119,10 +147,26 @@ class OrientationOverlayService : Service() {
             stopEverything()
             return START_NOT_STICKY
         }
-        orientation = intent?.getIntExtra(
-            OrientationOverlayController.EXTRA_ORIENTATION,
-            orientation,
-        ) ?: orientation
+        when (intent?.action) {
+            OrientationOverlayController.ACTION_START -> {
+                defaultOrientation = intent?.getIntExtra(
+                    OrientationOverlayController.EXTRA_ORIENTATION,
+                    defaultOrientation,
+                ) ?: defaultOrientation
+                foregroundPackage = null
+            }
+            OrientationOverlayController.ACTION_UPDATE -> {
+                defaultOrientation = intent?.getIntExtra(
+                    OrientationOverlayController.EXTRA_ORIENTATION,
+                    defaultOrientation,
+                ) ?: defaultOrientation
+            }
+            OrientationOverlayController.ACTION_FOREGROUND -> {
+                foregroundPackage = intent?.getStringExtra(OrientationOverlayController.EXTRA_PACKAGE)
+            }
+        }
+        rules = OrientationRules.load(this)
+        orientation = OrientationRules.optionValue(rules, foregroundPackage) ?: defaultOrientation
         startForeground(NOTIFICATION_ID, buildNotification())
         if (!Settings.canDrawOverlays(this)) {
             OrientationOverlayController.publish(
@@ -135,18 +179,26 @@ class OrientationOverlayService : Service() {
             stopEverything()
             return START_NOT_STICKY
         }
+        val effective = OrientationOption.fromValue(orientation)?.label ?: "自定义方向"
         BackgroundTaskRegistry.add(
             this,
             BackgroundTask(
                 id = OrientationOverlayController.TASK_ID,
                 toolId = OrientationOverlayController.TOOL_ID,
                 title = "全局方向",
-                detail = OrientationOption.fromValue(orientation)?.label ?: "自定义方向",
+                detail = effective,
                 keepAlive = false,
                 cancel = { stopEverything() },
             ),
         )
-        OrientationOverlayController.publish(OrientationOverlayState(true, orientation))
+        OrientationOverlayController.publish(
+            OrientationOverlayState(
+                running = true,
+                orientation = defaultOrientation,
+                foregroundPackage = foregroundPackage,
+                effectiveOrientation = orientation,
+            ),
+        )
         return START_NOT_STICKY
     }
 
