@@ -484,6 +484,7 @@ fun GlobalOrientationTool(padding: PaddingValues) {
     var rules by remember { mutableStateOf(OrientationRules.load(context)) }
     val apps = remember { queryOrientationApps(context) }
     val appLabels = remember(apps) { apps.associate { it.packageName to it.label } }
+    var appQuery by remember { mutableStateOf("") }
     val filteredApps = remember(apps, appQuery) {
         val q = appQuery.trim()
         if (q.isEmpty()) apps else apps.filter {
@@ -491,7 +492,6 @@ fun GlobalOrientationTool(padding: PaddingValues) {
                 it.packageName.contains(q, ignoreCase = true)
         }
     }
-    var appQuery by remember { mutableStateOf("") }
     var appPickerOpen by remember { mutableStateOf(false) }
     var ruleTarget by remember { mutableStateOf<OrientationApp?>(null) }
     var accessibilityEnabled by remember {
@@ -801,7 +801,6 @@ fun GlobalOrientationTool(padding: PaddingValues) {
                             }
                         }
                     }
-                )
             }
             SecondaryButton(
                 onClick = {
