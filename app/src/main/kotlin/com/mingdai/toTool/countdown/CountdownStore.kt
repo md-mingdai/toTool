@@ -12,6 +12,7 @@ data class CountdownEvent(
     val title: String,
     val date: LocalDate,
     val repeatYearly: Boolean,
+    val showOnWidget: Boolean = true,
 )
 
 /** 结合“今天”解析后的展示状态；repeatYearly 会滚动到下一次。 */
@@ -43,6 +44,7 @@ object CountdownStore {
                             title = title,
                             date = date,
                             repeatYearly = item.optBoolean("repeat", false),
+                            showOnWidget = item.optBoolean("showOnWidget", true),
                         ),
                     )
                 }
@@ -58,7 +60,8 @@ object CountdownStore {
                     .put("id", event.id)
                     .put("title", event.title)
                     .put("date", event.date.toString())
-                    .put("repeat", event.repeatYearly),
+                    .put("repeat", event.repeatYearly)
+                    .put("showOnWidget", event.showOnWidget),
             )
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

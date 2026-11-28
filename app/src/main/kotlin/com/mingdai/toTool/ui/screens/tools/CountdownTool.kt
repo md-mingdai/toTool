@@ -71,6 +71,7 @@ fun CountdownTool(padding: PaddingValues) {
     var title by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(LocalDate.now()) }
     var repeatYearly by remember { mutableStateOf(false) }
+    var showOnWidget by remember { mutableStateOf(true) }
     var editorError by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var deleteId by remember { mutableStateOf<Long?>(null) }
@@ -84,6 +85,7 @@ fun CountdownTool(padding: PaddingValues) {
         title = event?.title.orEmpty()
         date = event?.date ?: LocalDate.now()
         repeatYearly = event?.repeatYearly ?: false
+        showOnWidget = event?.showOnWidget ?: true
         editorError = null
         editorOpen = true
     }
@@ -95,7 +97,7 @@ fun CountdownTool(padding: PaddingValues) {
             return
         }
         val id = editingId ?: ((events.maxOfOrNull { it.id } ?: 0L) + 1L)
-        val event = CountdownEvent(id, trimmed, date, repeatYearly)
+        val event = CountdownEvent(id, trimmed, date, repeatYearly, showOnWidget)
         events = if (editingId == null) {
             events + event
         } else {
@@ -167,10 +169,11 @@ fun CountdownTool(padding: PaddingValues) {
 
         HintText(
             if (canPinWidget) {
-                "小组件会显示最近的一条倒数日；点「添加桌面小组件」固定到桌面，" +
-                    "也可以长按桌面空白处从小部件列表手动添加。"
+                "小组件会从开启了「显示到桌面」的日程里显示最近的一条；" +
+                    "点「添加桌面小组件」固定到桌面，也可以长按桌面空白处从小部件列表手动添加。"
             } else {
-                "小组件会显示最近的一条倒数日；长按桌面空白处，从「小部件」里添加「倒数日」。"
+                "小组件会从开启了「显示到桌面」的日程里显示最近的一条；" +
+                    "长按桌面空白处，从「小部件」里添加「倒数日」。"
             },
         )
     }
@@ -237,6 +240,20 @@ fun CountdownTool(padding: PaddingValues) {
             }
             Switch(checked = repeatYearly, onCheckedChange = { repeatYearly = it })
         }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("显示到桌面小组件", style = MiuixTheme.textStyles.body2)
+                Text(
+                    "关闭后这个日程不会出现在小组件里",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            Switch(checked = showOnWidget, onCheckedChange = { showOnWidget = it })
+        }
         editorError?.let {
             Text(it, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.error)
         }
@@ -298,6 +315,7 @@ private fun CountdownCard(
                     buildString {
                         append(display.target.format(CountdownDateFormat))
                         if (display.event.repeatYearly) append(" · 每年")
+                        if (display.event.showOnWidget) append(" · 桌面")
                     },
                     style = MiuixTheme.textStyles.footnote2,
                     color = colors.onSurfaceVariantSummary,

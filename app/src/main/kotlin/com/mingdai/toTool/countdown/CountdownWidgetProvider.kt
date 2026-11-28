@@ -48,12 +48,27 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int,
         ) {
             val views = RemoteViews(context.packageName, R.layout.widget_countdown)
-            val display = CountdownStore.nextDisplay(CountdownStore.load(context), LocalDate.now())
+            val events = CountdownStore.load(context)
+            val widgetEvents = events.filter { it.showOnWidget }
+            val display = CountdownStore.nextDisplay(widgetEvents, LocalDate.now())
             if (display == null) {
-                views.setTextViewText(R.id.widget_title, context.getString(R.string.countdown_widget_empty))
+                val hasEvents = events.isNotEmpty()
+                views.setTextViewText(
+                    R.id.widget_title,
+                    context.getString(
+                        if (hasEvents) R.string.countdown_widget_none_selected
+                        else R.string.countdown_widget_empty,
+                    ),
+                )
                 views.setTextViewText(R.id.widget_days, "—")
                 views.setTextViewText(R.id.widget_unit, "")
-                views.setTextViewText(R.id.widget_date, context.getString(R.string.countdown_widget_empty_hint))
+                views.setTextViewText(
+                    R.id.widget_date,
+                    context.getString(
+                        if (hasEvents) R.string.countdown_widget_none_selected_hint
+                        else R.string.countdown_widget_empty_hint,
+                    ),
+                )
             } else {
                 val days = display.days
                 views.setTextViewText(R.id.widget_title, display.event.title)
