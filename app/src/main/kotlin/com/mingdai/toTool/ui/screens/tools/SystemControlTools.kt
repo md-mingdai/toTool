@@ -492,7 +492,11 @@ fun GlobalOrientationTool(padding: PaddingValues) {
     LaunchedEffect(Unit) {
         while (true) {
             overlayAllowed = Settings.canDrawOverlays(context)
-            accessibilityEnabled = isOrientationAccessibilityEnabled(context)
+            val enabled = isOrientationAccessibilityEnabled(context)
+            if (enabled != accessibilityEnabled) {
+                accessibilityEnabled = enabled
+                OrientationOverlayController.refresh(context)
+            }
             delay(800)
         }
     }

@@ -270,7 +270,7 @@
         <!-- 分应用方向：只读取前台应用包名。 -->
         <service
             android:name=".system.OrientationAccessibilityService"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/orientation_accessibility_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

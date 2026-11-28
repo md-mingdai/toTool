@@ -11,7 +11,9 @@ import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -132,6 +134,31 @@ class OrientationOverlayService : Service() {
     private var orientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var foregroundPackage: String? = null
     private var rules: Map<String, Int> = emptyMap()
+    private val handler = Handler(Looper.getMainLooper())
+    private val accessibilityWatch = object : Runnable {
+        override fun run() {
+            if (!OrientationAccessibilityService.isEnabled(this@OrientationOverlayService) &&
+                foregroundPackage != null
+            ) {
+                foregroundPackage = null
+                rules = OrientationRules.load(this@OrientationOverlayService)
+                orientation = defaultOrientation
+                if (showOrUpdateOverlay()) {
+                    runCatching {
+                        startForeground(NOTIFICATION_ID, buildNotification())
+                    }
+                    OrientationOverlayController.publish(
+                        OrientationOverlayState(
+                            running = true,
+                            orientation = defaultOrientation,
+                            effectiveOrientation = orientation,
+                        ),
+                    )
+                }
+            }
+            handler.postDelayed(this, 3000L)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -202,6 +229,8 @@ class OrientationOverlayService : Service() {
                 effectiveOrientation = orientation,
             ),
         )
+        handler.removeCallbacks(accessibilityWatch)
+        handler.postDelayed(accessibilityWatch, 3000L)
         return START_NOT_STICKY
     }
 
@@ -256,6 +285,7 @@ class OrientationOverlayService : Service() {
     }
 
     private fun stopEverything() {
+        handler.removeCallbacks(accessibilityWatch)
         removeOverlay()
         BackgroundTaskRegistry.remove(OrientationOverlayController.TASK_ID)
         OrientationOverlayController.publish(OrientationOverlayState(false))
@@ -264,6 +294,7 @@ class OrientationOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(accessibilityWatch)
         removeOverlay()
         BackgroundTaskRegistry.remove(OrientationOverlayController.TASK_ID)
         OrientationOverlayController.publish(OrientationOverlayState(false))
