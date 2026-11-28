@@ -82,6 +82,7 @@ import com.mingdai.toTool.ui.screens.tools.CountdownTool
 import com.mingdai.toTool.ui.screens.tools.LatexTool
 import com.mingdai.toTool.ui.screens.tools.ScoreboardTool
 import com.mingdai.toTool.ui.screens.tools.SensorListTool
+import com.mingdai.toTool.ui.screens.tools.ScreenCastTool
 import com.mingdai.toTool.ui.screens.tools.ShellTool
 import com.mingdai.toTool.ui.screens.tools.SpiritLevelTool
 import com.mingdai.toTool.ui.screens.tools.SplitInstallerTool
@@ -251,6 +252,7 @@ fun ToolRouter(navController: NavHostController, toolId: String) {
             "calc_plot" -> FunctionPlotTool(padding)
             // --- 设备工具 ---
             "dev_flashdrop" -> FlashDropTool(padding)
+            "dev_screencast" -> ScreenCastTool(padding)
             "dev_weaknet" -> WeakNetTool(padding)
             "dev_notif_hide" -> NotificationCenterTool(padding)
             "dev_gacha" -> GachaLinkTool(padding)

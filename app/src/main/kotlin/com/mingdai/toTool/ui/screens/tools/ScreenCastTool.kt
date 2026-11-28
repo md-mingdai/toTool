@@ -1,0 +1,315 @@
+package com.mingdai.toTool.ui.screens.tools
+
+import android.Manifest
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.mingdai.toTool.permission.HighPermissionManager
+import com.mingdai.toTool.permission.HighPermissionStatus
+import com.mingdai.toTool.screencast.ScreenCastController
+import com.mingdai.toTool.screencast.ScreenCastService
+import com.mingdai.toTool.ui.components.HintText
+import com.mingdai.toTool.ui.components.MessageCard
+import com.mingdai.toTool.ui.components.PrimaryButton
+import com.mingdai.toTool.ui.components.SecondaryButton
+import com.mingdai.toTool.ui.components.SectionLabel
+import com.mingdai.toTool.ui.components.ToolBody
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.util.Collections
+import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private fun castLocalIpv4(): String? = runCatching {
+    Collections.list(NetworkInterface.getNetworkInterfaces())
+        .filter { it.isUp && !it.isLoopback }
+        .flatMap { Collections.list(it.inetAddresses).filterIsInstance<Inet4Address>() }
+        .firstOrNull { !it.isLinkLocalAddress }
+        ?.hostAddress
+}.getOrNull()
+
+@Composable
+fun ScreenCastTool(padding: PaddingValues) {
+    val context = LocalContext.current
+    val state by ScreenCastController.state.collectAsState()
+    val projectionManager = remember {
+        context.getSystemService(MediaProjectionManager::class.java)
+    }
+    var audioEnabled by rememberSaveable { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var pendingStart by remember { mutableStateOf(false) }
+    var recordGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var highPermission by remember { mutableStateOf(HighPermissionManager.status(context)) }
+    val localIp = remember { castLocalIpv4() }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            highPermission = HighPermissionManager.status(context)
+            delay(1500)
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        recordGranted = granted
+        if (!granted) {
+            pendingStart = false
+            error = "未授予录音权限，无法转发音频；可以关闭音频后只投画面。"
+        }
+    }
+
+    val projectionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data
+        if (result.resultCode != Activity.RESULT_OK || data == null) {
+            error = "没有获得屏幕录制授权。"
+            return@rememberLauncherForActivityResult
+        }
+        val intent = Intent(context, ScreenCastService::class.java)
+            .setAction(ScreenCastController.ACTION_START)
+            .putExtra(ScreenCastController.EXTRA_RESULT_CODE, result.resultCode)
+            .putExtra(ScreenCastController.EXTRA_RESULT_DATA, data)
+            .putExtra(ScreenCastController.EXTRA_AUDIO, audioEnabled)
+        runCatching { ContextCompat.startForegroundService(context, intent) }
+            .onFailure { error = "无法启动投屏服务：${it.message ?: it.javaClass.simpleName}" }
+            .onSuccess { error = null }
+    }
+
+    LaunchedEffect(pendingStart, recordGranted) {
+        if (pendingStart && recordGranted) {
+            pendingStart = false
+            projectionManager?.let { manager ->
+                projectionLauncher.launch(manager.createScreenCaptureIntent())
+            }
+        }
+    }
+
+    fun startCast() {
+        val manager = projectionManager
+        if (manager == null) {
+            error = "当前系统不支持 MediaProjection。"
+            return
+        }
+        if (audioEnabled) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                error = "音频转发需要 Android 10 或更高版本。"
+                return
+            }
+            if (!highPermission.ready) {
+                error = "音频转发需要在设置中配置 Shizuku 或 Root 高级权限。"
+                return
+            }
+            if (!recordGranted) {
+                pendingStart = true
+                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                return
+            }
+        }
+        error = null
+        projectionLauncher.launch(manager.createScreenCaptureIntent())
+    }
+
+    ToolBody(padding) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "把手机屏幕映射到局域网网页",
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.Filled.Cast,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    if (state.running) "正在投屏" else "未开始",
+                    style = MiuixTheme.textStyles.title2,
+                    color = if (state.running) MiuixTheme.colorScheme.primary
+                    else MiuixTheme.colorScheme.onSurface,
+                )
+                Text(
+                    if (state.running) "服务在后台继续运行，可从通知栏停止。"
+                    else "开始后可在电脑浏览器打开下面的地址。",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                if (state.running) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "端口 ${state.port ?: "—"}",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        if (state.width > 0 && state.height > 0) {
+                            Text(
+                                "${state.width}×${state.height}",
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                        Text(
+                            if (state.audio) "含音频" else "仅画面",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Text(
+                            "客户端 ${state.clients}",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    val url = state.port?.let { "http://${localIp ?: "手机局域网IP"}:$it/" }
+                    if (url != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                url,
+                                style = MiuixTheme.textStyles.body1,
+                                color = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SecondaryButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("投屏地址", url))
+                                    Toast.makeText(context, "地址已复制", Toast.LENGTH_SHORT).show()
+                                },
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(4.dp))
+                                Text("复制")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        SectionLabel("音频转发")
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("转发系统播放音频", style = MiuixTheme.textStyles.body2)
+                        Text(
+                            "使用 AudioPlaybackCapture，部分应用可能禁止捕获",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    Switch(
+                        checked = audioEnabled,
+                        onCheckedChange = { audioEnabled = it },
+                        enabled = !state.running && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
+                    )
+                }
+                Text(
+                    when {
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> "需要 Android 10 或更高版本。"
+                        !highPermission.ready -> "需要先在设置中配置 Shizuku 或 Root 高级权限。"
+                        else -> "高级权限：${highPermission.title} · 已就绪"
+                    },
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = if (highPermission.ready) MiuixTheme.colorScheme.primary
+                    else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+
+        error?.let {
+            MessageCard(
+                title = "提示",
+                message = it,
+                container = MiuixTheme.colorScheme.errorContainer,
+                content = MiuixTheme.colorScheme.onErrorContainer,
+            )
+        }
+        state.error?.let {
+            MessageCard(
+                title = "投屏失败",
+                message = it,
+                container = MiuixTheme.colorScheme.errorContainer,
+                content = MiuixTheme.colorScheme.onErrorContainer,
+            )
+        }
+
+        PrimaryButton(
+            onClick = {
+                if (state.running) {
+                    ScreenCastController.stop(context)
+                } else {
+                    startCast()
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Filled.Cast, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(6.dp))
+            Text(if (state.running) "停止投屏" else "开始投屏")
+        }
+        HintText(
+            "端口从 1027 开始，占用时自动向上扫描到 1127。网页没有身份校验，" +
+                "任何能访问该端口的设备都能看到屏幕内容；请只在可信局域网使用。",
+        )
+        HintText("浏览器画面为 MJPEG，不需要安装插件；投屏服务使用前台服务，退出工具页不会停止。")
+    }
+}

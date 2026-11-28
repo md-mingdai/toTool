@@ -39,6 +39,7 @@
     <!-- 弱网助手：VPN 代理、前台服务、通知和悬浮窗。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
@@ -248,6 +249,12 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="background_tasks" />
         </service>
+
+        <!-- 浏览器投屏：MediaProjection + 本地 HTTP 服务。 -->
+        <service
+            android:name=".screencast.ScreenCastService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <!-- 全局方向调节:不可见悬浮窗 + 前台服务锁定屏幕方向。 -->
         <service
