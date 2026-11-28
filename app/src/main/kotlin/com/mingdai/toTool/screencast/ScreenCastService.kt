@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -22,6 +23,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.mingdai.toTool.MainActivity
 import com.mingdai.toTool.R
@@ -69,7 +71,7 @@ class ScreenCastService : Service() {
         @Suppress("DEPRECATION")
         val resultData = intent?.getParcelableExtra<Intent>(ScreenCastController.EXTRA_RESULT_DATA)
         val audioEnabled = intent?.getBooleanExtra(ScreenCastController.EXTRA_AUDIO, false) ?: false
-        startForeground(NOTIFICATION_ID, buildNotification())
+        startForegroundWithType()
         if (resultCode != Activity.RESULT_OK || resultData == null) {
             fail("没有拿到屏幕录制授权。")
             return START_NOT_STICKY
@@ -105,7 +107,6 @@ class ScreenCastService : Service() {
             }
         }
         displayListener = listener
-        displayManager?.registerDisplayListener(listener, handler)
 
         val newServer = ScreenCastServer()
         val port = newServer.start()
@@ -129,6 +130,7 @@ class ScreenCastService : Service() {
             fail("无法创建屏幕捕获缓冲区。")
             return START_NOT_STICKY
         }
+        displayManager?.registerDisplayListener(listener, handler)
         if (audioEnabled) {
             val capture = ScreenAudioCapture(mediaProjection)
             if (capture.start()) {
@@ -292,6 +294,15 @@ class ScreenCastService : Service() {
     private fun updateNotification() {
         val manager = getSystemService(NotificationManager::class.java)
         runCatching { manager?.notify(NOTIFICATION_ID, buildNotification()) }
+    }
+
+    private fun startForegroundWithType() {
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type)
     }
 
     private fun createChannel() {
