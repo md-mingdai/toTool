@@ -641,11 +641,11 @@ private fun normalizeBareImageUrls(markdown: String): String {
         } else if (marker != null) {
             inFence = true
             fenceMarker = marker
-        } else if (line == trimmed &&
+        } else if (line == line.trimStart() &&
             (index == 0 || lines[index - 1].isBlank()) &&
             (index == lines.lastIndex || lines[index + 1].isBlank())
         ) {
-            converted = convertBareImageLine(trimmed) ?: line
+            converted = convertBareImageLine(line.trimEnd()) ?: line
         }
         out.append(converted)
         if (index != lines.lastIndex) out.append('\n')
