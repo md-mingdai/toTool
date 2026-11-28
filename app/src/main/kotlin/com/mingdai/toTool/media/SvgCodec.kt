@@ -14,8 +14,17 @@ internal object SvgCodec {
         return try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 val svg = SVG.getFromInputStream(input)
-                val width = ceil(svg.documentWidth.toDouble()).toInt()
-                val height = ceil(svg.documentHeight.toDouble()).toInt()
+                val viewBox = svg.getDocumentViewBox()
+                val width = if (svg.documentWidth > 0f) {
+                    ceil(svg.documentWidth.toDouble()).toInt()
+                } else {
+                    ceil(viewBox?.width()?.toDouble() ?: 0.0).toInt()
+                }
+                val height = if (svg.documentHeight > 0f) {
+                    ceil(svg.documentHeight.toDouble()).toInt()
+                } else {
+                    ceil(viewBox?.height()?.toDouble() ?: 0.0).toInt()
+                }
                 if (width > 0 && height > 0) ImageProbeInfo(width, height) else null
             }
         } catch (e: Exception) {
@@ -40,6 +49,15 @@ internal object SvgCodec {
             null
         } ?: return null
         if (canceled.get()) throw ConvertCanceledException()
+        val intrinsicWidth = svg.documentWidth
+        val intrinsicHeight = svg.documentHeight
+        if (svg.getDocumentViewBox() == null && intrinsicWidth > 0f && intrinsicHeight > 0f) {
+            svg.setDocumentViewBox(0f, 0f, intrinsicWidth, intrinsicHeight)
+        }
+        // AndroidSVG 会把根元素的 width/height 当成渲染视口，导致带显式尺寸的 SVG
+        // 忽略 renderToPicture 的目标尺寸、只画在左上角。统一覆盖成用户选择的尺寸。
+        svg.setDocumentWidth(width.toFloat())
+        svg.setDocumentHeight(height.toFloat())
         val picture = try {
             svg.renderToPicture(width, height)
         } catch (e: Exception) {
