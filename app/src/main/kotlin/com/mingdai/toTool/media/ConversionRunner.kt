@@ -48,7 +48,9 @@ internal fun runConversion(
                 baseName = plan.baseName,
                 svgWidth = plan.svgWidth,
                 svgHeight = plan.svgHeight,
-                canceled = control.flag,
+                ffmpeg = ffmpegBinary(context),
+                capabilities = capabilities,
+                control = control,
             )
             return ConversionOutcome("已保存到：${result.where}", result.notice)
         }
@@ -65,7 +67,9 @@ internal fun runConversion(
                     bitmap = frame,
                     fmt = plan.target.id,
                     displayName = plan.outputName,
-                    canceled = control.flag,
+                    ffmpeg = ffmpegBinary(context),
+                    capabilities = capabilities,
+                    control = control,
                 )
                 return ConversionOutcome("已保存到：$where")
             } finally {

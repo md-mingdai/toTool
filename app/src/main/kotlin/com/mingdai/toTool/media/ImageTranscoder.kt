@@ -3,6 +3,7 @@ package com.mingdai.toTool.media
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.PorterDuff
@@ -42,22 +43,26 @@ private fun decodeImage(
     sourceExt: String,
     svgWidth: Int,
     svgHeight: Int,
-    canceled: AtomicBoolean,
+    ffmpeg: File?,
+    capabilities: FfmpegCapabilities?,
+    control: ConversionControl,
 ): DecodedImage {
     if (sourceExt == "svg") {
-        val bitmap = SvgCodec.render(context, uri, svgWidth, svgHeight, canceled)
+        val bitmap = SvgCodec.render(context, uri, svgWidth, svgHeight, control.flag)
             ?: throw ConvertException("无法渲染这个 SVG 文件（文件损坏或包含不支持的元素）")
         return DecodedImage(bitmap, svgWidth, svgHeight, false)
     }
     if (sourceExt == "ico") {
-        val bitmap = IcoCodec.decode(context, uri)
+        val viaFfmpeg = ffmpeg?.takeIf { IcoFfmpeg.canUse(it, capabilities) }
+            ?.let { IcoFfmpeg.decodeLargest(context, uri, it, control) }
+        val bitmap = viaFfmpeg ?: IcoCodec.decode(context, uri)
             ?: throw ConvertException("无法解码这个 ICO 文件（可能使用了不支持的位深或压缩方式）")
         return DecodedImage(bitmap, bitmap.width, bitmap.height, false)
     }
     var maxPixels = MemoryBudget.maxPixels(context, peakBytesPerPixel(fmt))
     var attempt = 0
     while (true) {
-        if (canceled.get()) throw ConvertCanceledException()
+        if (control.canceled) throw ConvertCanceledException()
         var srcW = 0
         var srcH = 0
         var scaled = false
@@ -210,32 +215,68 @@ internal fun convertImageToFormat(
     baseName: String,
     svgWidth: Int,
     svgHeight: Int,
-    canceled: AtomicBoolean,
+    ffmpeg: File?,
+    capabilities: FfmpegCapabilities?,
+    control: ConversionControl,
 ): ImageResult {
-    val decoded = decodeImage(context, uri, fmt, sourceExt, svgWidth, svgHeight, canceled)
+    val decoded = decodeImage(
+        context,
+        uri,
+        fmt,
+        sourceExt,
+        svgWidth,
+        svgHeight,
+        ffmpeg,
+        capabilities,
+        control,
+    )
     val source = decoded.bitmap
-    val bitmap = if ((fmt == "JPG" || fmt == "BMP") && source.hasAlpha()) {
-        flattenOnWhiteCopy(source)
-    } else {
-        source
-    }
+    val displayName = "$baseName.${fmt.lowercase(Locale.ROOT)}"
     try {
-        if (canceled.get()) throw ConvertCanceledException()
-        val displayName = "$baseName.${fmt.lowercase(Locale.ROOT)}"
-        val (where, bytes) = saveImageToGallery(context, displayName, imageMime(fmt)) { out ->
-            writeImage(bitmap, fmt, out, canceled)
+        if (control.canceled) throw ConvertCanceledException()
+        if (fmt == "ICO") {
+            val ffmpegFile = ffmpeg?.takeIf { IcoFfmpeg.canUse(it, capabilities) }
+            if (ffmpegFile != null) {
+                val tempDir = context.cacheDir
+                val temp = File(tempDir, "conv_ico_${System.nanoTime()}.ico")
+                try {
+                    IcoFfmpeg.encode(source, ffmpegFile, tempDir, temp, control)
+                    val (where, bytes) = saveImageToGallery(context, displayName, imageMime(fmt)) { out ->
+                        temp.inputStream().use { it.copyTo(out) }
+                    }
+                    return ImageResult(
+                        "$where（${humanSize(bytes)}）",
+                        scaledNotice(decoded, source),
+                    )
+                } finally {
+                    temp.delete()
+                }
+            }
         }
-        val notice = if (decoded.scaled) {
-            "原图 ${decoded.srcW}×${decoded.srcH} 超出当前可用内存，已缩小到 ${bitmap.width}×${bitmap.height} 后转换。"
+        val bitmap = if ((fmt == "JPG" || fmt == "BMP") && source.hasAlpha()) {
+            flattenOnWhiteCopy(source)
         } else {
-            null
+            source
         }
-        return ImageResult("$where（${humanSize(bytes)}）", notice)
+        try {
+            val (where, bytes) = saveImageToGallery(context, displayName, imageMime(fmt)) { out ->
+                writeImage(bitmap, fmt, out, control.flag)
+            }
+            return ImageResult("$where（${humanSize(bytes)}）", scaledNotice(decoded, bitmap))
+        } finally {
+            if (bitmap !== source) bitmap.recycle()
+        }
     } finally {
-        if (bitmap !== source) bitmap.recycle()
         source.recycle()
     }
 }
+
+private fun scaledNotice(decoded: DecodedImage, bitmap: Bitmap): String? =
+    if (decoded.scaled) {
+        "原图 ${decoded.srcW}×${decoded.srcH} 超出当前可用内存，已缩小到 ${bitmap.width}×${bitmap.height} 后转换。"
+    } else {
+        null
+    }
 
 /** 把图片规范成 FFmpeg 一定能读取的 PNG 临时文件；同时应用 EXIF 旋转并限制超大图。 */
 internal fun prepareLoopImage(
@@ -279,11 +320,29 @@ internal fun saveBitmapToGallery(
     bitmap: Bitmap,
     fmt: String,
     displayName: String,
-    canceled: AtomicBoolean,
+    ffmpeg: File?,
+    capabilities: FfmpegCapabilities?,
+    control: ConversionControl,
 ): String {
     if (fmt == "JPG" || fmt == "BMP") flattenOnWhiteInPlace(bitmap)
+    if (fmt == "ICO") {
+        val ffmpegFile = ffmpeg?.takeIf { IcoFfmpeg.canUse(it, capabilities) }
+        if (ffmpegFile != null) {
+            val tempDir = context.cacheDir
+            val temp = File(tempDir, "conv_ico_${System.nanoTime()}.ico")
+            try {
+                IcoFfmpeg.encode(bitmap, ffmpegFile, tempDir, temp, control)
+                val (where, bytes) = saveImageToGallery(context, displayName, imageMime(fmt)) { out ->
+                    temp.inputStream().use { it.copyTo(out) }
+                }
+                return "$where（${humanSize(bytes)}）"
+            } finally {
+                temp.delete()
+            }
+        }
+    }
     val (where, bytes) = saveImageToGallery(context, displayName, imageMime(fmt)) { out ->
-        writeImage(bitmap, fmt, out, canceled)
+        writeImage(bitmap, fmt, out, control.flag)
     }
     return "$where（${humanSize(bytes)}）"
 }

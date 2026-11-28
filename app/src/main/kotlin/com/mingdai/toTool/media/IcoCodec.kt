@@ -19,7 +19,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * 最小的 ICO 读写实现。
+ * 保底 ICO 读写实现：内置 FFmpeg 不可用或解码失败时使用。
  *
  * 解码：优先读取目录里最大的条目；PNG 压缩条目直接交给 BitmapFactory，
  * 传统 DIB 条目支持 BI_RGB 的 32/24/16/8/4/1 位以及 1 位 AND 透明掩码。
@@ -32,11 +32,12 @@ internal object IcoCodec {
         0x89.toByte(), 0x50.toByte(), 0x4E.toByte(), 0x47.toByte(),
         0x0D.toByte(), 0x0A.toByte(), 0x1A.toByte(), 0x0A.toByte(),
     )
-    private val ICON_SIZES = listOf(16, 24, 32, 48, 64, 128, 256)
+    internal val ICON_SIZES = listOf(16, 24, 32, 48, 64, 128, 256)
 
     internal data class IcoSize(val width: Int, val height: Int)
 
     private data class Entry(
+        val index: Int,
         val width: Int,
         val height: Int,
         val bytesInRes: Int,
@@ -47,6 +48,12 @@ internal object IcoCodec {
         val bytes = readAll(context, uri) ?: return null
         val best = bestEntry(bytes) ?: return null
         return IcoSize(best.width, best.height)
+    }
+
+    /** 最大图标在 ICO 目录中的序号，对应 FFmpeg 解复用器里的视频流下标。 */
+    fun largestStreamIndex(context: Context, uri: Uri): Int? {
+        val bytes = readAll(context, uri) ?: return null
+        return bestEntry(bytes)?.index
     }
 
     fun decode(context: Context, uri: Uri): Bitmap? {
@@ -156,7 +163,7 @@ internal object IcoCodec {
             val imageOffset = buffer.getInt(base + 12)
             if (bytesInRes <= 0 || imageOffset < 0) continue
             if (imageOffset.toLong() + bytesInRes > bytes.size) continue
-            val entry = Entry(width, height, bytesInRes, imageOffset)
+            val entry = Entry(i, width, height, bytesInRes, imageOffset)
             if (best == null || width.toLong() * height > best.width.toLong() * best.height) {
                 best = entry
             }
