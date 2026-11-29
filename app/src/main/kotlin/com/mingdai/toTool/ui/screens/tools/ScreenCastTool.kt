@@ -286,6 +286,28 @@ fun ScreenCastTool(padding: PaddingValues) {
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                 }
+                if (state.running) {
+                    Text(
+                        "当前音频：${
+                            when {
+                                state.audio && state.audioBackend.isNotBlank() -> state.audioBackend
+                                state.audio -> "已开启"
+                                state.audioBackend.isNotBlank() -> state.audioBackend
+                                else -> "未开启"
+                            }
+                        }",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = if (state.audio) MiuixTheme.colorScheme.primary
+                        else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                state.audioError?.let { message ->
+                    Text(
+                        "音频失败：$message",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.error,
+                    )
+                }
             }
         }
 
