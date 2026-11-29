@@ -123,7 +123,7 @@ private class ShellAudioContext(base: Context) : ContextWrapper(base) {
     override fun getApplicationContext(): Context = this
 
     @Suppress("unused")
-    fun getAttributionSource(): AttributionSource =
+    override fun getAttributionSource(): AttributionSource =
         AttributionSource.Builder(Process.myUid())
             .setPackageName("com.android.shell")
             .build()
