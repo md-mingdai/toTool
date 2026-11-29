@@ -59,7 +59,7 @@ class RemoteSubmixService : IRemoteSubmixService.Stub {
         record = audioRecord
         running = true
         thread = Thread({
-            if (!runCatching { audioRecord.startRecording() }.getOrDefault(false)) {
+            if (runCatching { audioRecord.startRecording() }.isFailure) {
                 callback?.onError("REMOTE_SUBMIX 启动录音失败")
                 stopInternal()
                 return@Thread
