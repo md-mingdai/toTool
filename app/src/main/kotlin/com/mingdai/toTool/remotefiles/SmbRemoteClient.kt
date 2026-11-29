@@ -115,14 +115,7 @@ internal class SmbRemoteClient(host: RemoteHost) : RemoteClient {
     }
 
     private fun relativePath(path: String): String {
-        var relative = normalizeRemotePath(path).trim('/')
-        if (basePath.isNotEmpty()) {
-            if (relative == basePath) {
-                relative = ""
-            } else if (relative.startsWith("$basePath/")) {
-                relative = relative.removePrefix("$basePath/")
-            }
-        }
-        return relative.replace('/', '\\')
+        // DiskShare 的路径相对共享根；basePath 只用于计算 UI 的初始目录。
+        return normalizeRemotePath(path).trim('/').replace('/', '\\')
     }
 }
