@@ -41,9 +41,9 @@ internal class MySqlRepository {
         // MariaDB 2.x 的 org.mariadb.jdbc.Driver 静态初始化会因此失败。直接走
         // DataSource 可以绕过 Driver 类，且仍然使用同一个连接实现。
         val dataSource = MariaDbDataSource()
-        dataSource.url = jdbcUrl
-        dataSource.user = profile.user
-        dataSource.password = password
+        dataSource.setUrl(jdbcUrl)
+        dataSource.setUser(profile.user)
+        dataSource.setPassword(password)
         val opened = dataSource.connection
         try {
             opened.autoCommit = true
