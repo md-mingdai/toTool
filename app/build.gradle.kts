@@ -191,6 +191,11 @@ dependencies {
         exclude(group = "com.google.android.material")
     }
 
+    // 远程文件管理：FTP / SFTP / WebDAV / SMB
+    implementation("commons-net:commons-net:3.9.0")
+    implementation("com.github.mwiede:jsch:0.2.20")
+    implementation("com.hierynomus:smbj:0.13.0")
+
     // 隔空闪传：手机上的轻量 HTTP 服务（静态页面 + 同源 API）
     val ktorVersion = "3.6.1"
     implementation("io.ktor:ktor-server-core-jvm:$ktorVersion")

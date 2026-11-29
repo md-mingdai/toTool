@@ -136,6 +136,7 @@ object ToolRegistry {
         // --- 设备工具 ---
         Tool("dev_flashdrop", "隔空闪传", "手机开网页服务，电脑浏览器直接管理手机文件", ToolCategory.ADVANCED, Icons.Filled.Devices),
         Tool("dev_screencast", "浏览器投屏", "把手机屏幕映射到局域网网页，可后台运行", ToolCategory.ADVANCED, Icons.Filled.Cast),
+        Tool("dev_remote_files", "远程文件管理", "连接 FTP / SFTP / WebDAV / SMB，浏览、上传和下载远程文件", ToolCategory.ADVANCED, Icons.Filled.Storage),
         Tool("dev_weaknet", "弱网助手", "用 TUN 转发限制应用的 TCP/UDP 带宽、延迟、抖动与丢包", ToolCategory.ADVANCED, Icons.Filled.Speed),
         Tool("dev_notif_hide", "通知管理", "查看、隐藏和导出系统通知", ToolCategory.ADVANCED, Icons.Filled.NotificationsOff),
         Tool("dev_gacha", "米游记录获取", "通过 Shizuku 从系统日志提取米游抽卡记录链接", ToolCategory.ADVANCED, Icons.Filled.SportsEsports),
