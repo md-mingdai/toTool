@@ -16,6 +16,8 @@ data class ScreenCastState(
     val width: Int = 0,
     val height: Int = 0,
     val audio: Boolean = false,
+    val audioBackend: String = "",
+    val audioError: String? = null,
     val clients: Int = 0,
     val error: String? = null,
 )

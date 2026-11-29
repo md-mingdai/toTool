@@ -25,12 +25,26 @@ internal class ScreenAudioCapture(private val projection: MediaProjection) {
     private var record: AudioRecord? = null
     private var thread: Thread? = null
 
+    @Volatile
+    var error: String? = null
+        private set
+
     fun start(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        val config = AudioPlaybackCaptureConfiguration.Builder(projection)
-            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-            .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .build()
+        error = null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            error = "音频捕获需要 Android 10 或更高版本"
+            return false
+        }
+        val config = runCatching {
+            AudioPlaybackCaptureConfiguration.Builder(projection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .build()
+        }.getOrNull()
+        if (config == null) {
+            error = "系统不支持 AudioPlaybackCapture"
+            return false
+        }
         val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_MASK, ENCODING)
         val audioRecord = runCatching {
             AudioRecord.Builder()
@@ -44,16 +58,21 @@ internal class ScreenAudioCapture(private val projection: MediaProjection) {
                 )
                 .setBufferSizeInBytes(max(minBuffer, SAMPLE_RATE))
                 .build()
-        }.getOrNull() ?: return false
-        if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
-            audioRecord.release()
+        }.getOrNull()
+        if (audioRecord == null || audioRecord.state != AudioRecord.STATE_INITIALIZED) {
+            runCatching { audioRecord?.release() }
+            error = "AudioPlaybackCapture 初始化失败（可能没有录音权限）"
             return false
         }
         record = audioRecord
         running.set(true)
         thread = Thread({
             val buffer = ByteArray(4096)
-            runCatching { audioRecord.startRecording() }
+            if (runCatching { audioRecord.startRecording() }.isFailure) {
+                error = "AudioPlaybackCapture 启动录音失败"
+                stop()
+                return@Thread
+            }
             while (running.get() && !Thread.currentThread().isInterrupted) {
                 val read = runCatching {
                     audioRecord.read(buffer, 0, buffer.size)
@@ -61,6 +80,7 @@ internal class ScreenAudioCapture(private val projection: MediaProjection) {
                 if (read > 0) {
                     ScreenCastController.pushAudio(buffer.copyOf(read))
                 } else if (read < 0) {
+                    error = "AudioPlaybackCapture 读取失败"
                     break
                 }
             }

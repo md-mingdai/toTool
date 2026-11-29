@@ -45,10 +45,6 @@ internal class ScreenCastServer {
                             }
                         }
                         webSocket("/audio") {
-                            if (!ScreenCastController.state.value.audio) {
-                                close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "audio-disabled"))
-                                return@webSocket
-                            }
                             ScreenCastController.clientOpened()
                             try {
                                 ScreenCastController.audioFrames.collect { pcm ->

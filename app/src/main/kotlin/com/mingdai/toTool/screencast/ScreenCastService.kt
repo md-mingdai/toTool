@@ -140,13 +140,22 @@ class ScreenCastService : Service() {
     }
 
     private fun startBestAudio(mediaProjection: MediaProjection) {
+        ScreenCastController.update {
+            it.copy(audioBackend = "正在启动 REMOTE_SUBMIX", audioError = null)
+        }
         val remote = RemoteSubmixAudioCapture(
             context = this,
             onPcm = { pcm -> ScreenCastController.pushAudio(pcm) },
             onStarted = {
                 handler.post {
                     if (!stopping.get()) {
-                        ScreenCastController.update { it.copy(audio = true) }
+                        ScreenCastController.update {
+                            it.copy(
+                                audio = true,
+                                audioBackend = "REMOTE_SUBMIX",
+                                audioError = null,
+                            )
+                        }
                         updateNotification()
                     }
                 }
@@ -156,24 +165,51 @@ class ScreenCastService : Service() {
                     if (stopping.get()) return@post
                     remoteAudio?.stop()
                     remoteAudio = null
-                    ScreenCastController.update { it.copy(audio = false) }
-                    startPlaybackAudio(mediaProjection)
+                    ScreenCastController.update {
+                        it.copy(
+                            audio = false,
+                            audioBackend = "尝试 AudioPlaybackCapture",
+                            audioError = message,
+                        )
+                    }
+                    startPlaybackAudio(mediaProjection, message)
                 }
             },
         )
         if (remote.start()) {
             remoteAudio = remote
         } else {
+            ScreenCastController.update {
+                it.copy(audioBackend = "使用 AudioPlaybackCapture")
+            }
             startPlaybackAudio(mediaProjection)
         }
     }
 
-    private fun startPlaybackAudio(mediaProjection: MediaProjection) {
+    private fun startPlaybackAudio(mediaProjection: MediaProjection, previousError: String? = null) {
         val capture = ScreenAudioCapture(mediaProjection)
         if (capture.start()) {
             audio = capture
-            ScreenCastController.update { it.copy(audio = true) }
+            ScreenCastController.update {
+                it.copy(
+                    audio = true,
+                    audioBackend = "AudioPlaybackCapture",
+                    audioError = null,
+                )
+            }
             updateNotification()
+        } else {
+            val detail = listOfNotNull(
+                previousError?.let { "REMOTE_SUBMIX：$it" },
+                capture.error ?: "AudioPlaybackCapture 启动失败",
+            ).joinToString("；")
+            ScreenCastController.update {
+                it.copy(
+                    audio = false,
+                    audioBackend = "不可用",
+                    audioError = detail,
+                )
+            }
         }
     }
 

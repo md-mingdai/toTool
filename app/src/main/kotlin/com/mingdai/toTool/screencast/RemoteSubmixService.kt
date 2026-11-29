@@ -1,9 +1,13 @@
 package com.mingdai.toTool.screencast
 
+import android.content.AttributionSource
 import android.content.Context
+import android.content.ContextWrapper
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
+import android.os.Process
 import kotlin.math.max
 import kotlin.system.exitProcess
 
@@ -48,7 +52,13 @@ class RemoteSubmixService : IRemoteSubmixService.Stub {
                         .build(),
                 )
                 .setBufferSizeInBytes(max(minBuffer, rate))
-            serviceContext?.let(builder::setContext)
+            serviceContext?.let { context ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    builder.setContext(ShellAudioContext(context))
+                } else {
+                    builder.setContext(context)
+                }
+            }
             builder.build()
         }.getOrNull()
         if (audioRecord == null || audioRecord.state != AudioRecord.STATE_INITIALIZED) {
@@ -99,4 +109,22 @@ class RemoteSubmixService : IRemoteSubmixService.Stub {
         runCatching { record?.release() }
         record = null
     }
+}
+
+/**
+ * UserService 不是正常应用进程，没有包名/attribution；AudioRecord 在 Android 12+
+ * 会做权限归属检查。这里伪装成 com.android.shell，和 scrcpy 的 FakeContext 同理。
+ */
+private class ShellAudioContext(base: Context) : ContextWrapper(base) {
+    override fun getPackageName(): String = "com.android.shell"
+
+    override fun getOpPackageName(): String = "com.android.shell"
+
+    override fun getApplicationContext(): Context = this
+
+    @Suppress("unused")
+    fun getAttributionSource(): AttributionSource =
+        AttributionSource.Builder(Process.myUid())
+            .setPackageName("com.android.shell")
+            .build()
 }
