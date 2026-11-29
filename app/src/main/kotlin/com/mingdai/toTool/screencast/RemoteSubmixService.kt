@@ -34,7 +34,7 @@ class RemoteSubmixService : IRemoteSubmixService.Stub {
         val rate = sampleRate.coerceIn(8_000, 192_000)
         val minBuffer = AudioRecord.getMinBufferSize(
             rate,
-            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.CHANNEL_IN_STEREO,
             AudioFormat.ENCODING_PCM_16BIT,
         )
         if (minBuffer <= 0) {
@@ -47,11 +47,11 @@ class RemoteSubmixService : IRemoteSubmixService.Stub {
                 .setAudioFormat(
                     AudioFormat.Builder()
                         .setSampleRate(rate)
-                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .build(),
                 )
-                .setBufferSizeInBytes(max(minBuffer, rate))
+                .setBufferSizeInBytes(max(minBuffer, rate * 2))
             serviceContext?.let { context ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     builder.setContext(ShellAudioContext(context))

@@ -17,7 +17,7 @@ import kotlin.math.max
 internal class ScreenAudioCapture(private val projection: MediaProjection) {
     companion object {
         const val SAMPLE_RATE = 48_000
-        const val CHANNEL_MASK = AudioFormat.CHANNEL_IN_MONO
+        const val CHANNEL_MASK = AudioFormat.CHANNEL_IN_STEREO
         const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
     }
 
@@ -56,7 +56,7 @@ internal class ScreenAudioCapture(private val projection: MediaProjection) {
                         .setEncoding(ENCODING)
                         .build(),
                 )
-                .setBufferSizeInBytes(max(minBuffer, SAMPLE_RATE))
+                .setBufferSizeInBytes(max(minBuffer, SAMPLE_RATE * 2))
                 .build()
         }.getOrNull()
         if (audioRecord == null || audioRecord.state != AudioRecord.STATE_INITIALIZED) {

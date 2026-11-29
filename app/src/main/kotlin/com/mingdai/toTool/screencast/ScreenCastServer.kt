@@ -136,7 +136,7 @@ internal class ScreenCastServer {
                   return;
                 }
                 try {
-                  ctx = new (window.AudioContext||window.webkitAudioContext)({sampleRate:48000});
+                  ctx = new (window.AudioContext||window.webkitAudioContext)();
                   await ctx.resume();
                   ws = new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/audio');
                   ws.binaryType='arraybuffer';
@@ -144,10 +144,14 @@ internal class ScreenCastServer {
                   socket.onmessage=function(event){
                     if (!audioContext || socket !== ws) return;
                     var pcm=new Int16Array(event.data);
-                    var f32=new Float32Array(pcm.length);
-                    for (var i=0;i<pcm.length;i++) f32[i]=pcm[i]/32768;
-                    var buffer=audioContext.createBuffer(1,f32.length,48000);
-                    buffer.copyToChannel(f32,0);
+                    var frames=pcm.length>>1;
+                    var buffer=audioContext.createBuffer(2,frames,48000);
+                    var left=buffer.getChannelData(0);
+                    var right=buffer.getChannelData(1);
+                    for (var i=0;i<frames;i++) {
+                      left[i]=pcm[i*2]/32768;
+                      right[i]=pcm[i*2+1]/32768;
+                    }
                     var source=audioContext.createBufferSource();
                     source.buffer=buffer;
                     source.connect(audioContext.destination);
