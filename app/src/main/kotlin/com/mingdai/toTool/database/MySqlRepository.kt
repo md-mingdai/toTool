@@ -7,7 +7,9 @@ import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.ResultSetMetaData
 import java.util.Locale
-import org.mariadb.jdbc.MariaDbDataSource
+import java.util.Properties
+import org.mariadb.jdbc.MariaDbConnection
+import org.mariadb.jdbc.UrlParser
 
 /**
  * 远程 MySQL / MariaDB 会话。只依赖 MariaDB Connector/J，不使用 ORM 或连接池，
@@ -38,13 +40,15 @@ internal class MySqlRepository {
         }.joinToString("&")
         val jdbcUrl = "jdbc:mariadb://$host:${profile.port}/?$options"
         // Android 的 java.sql.DriverManager 没有 registerDriver(Driver, DriverAction)，
-        // MariaDB 2.x 的 org.mariadb.jdbc.Driver 静态初始化会因此失败。直接走
-        // DataSource 可以绕过 Driver 类，且仍然使用同一个连接实现。
-        val dataSource = MariaDbDataSource()
-        dataSource.setUrl(jdbcUrl)
-        dataSource.setUser(profile.user)
-        dataSource.setPassword(password)
-        val opened = dataSource.connection
+        // 也没有 javax.sql.XADataSource；MariaDB 2.x 的 Driver 和 MariaDbDataSource
+        // 都会在类加载时失败。直接走 UrlParser + MariaDbConnection，绕开这些类型。
+        val properties = Properties().apply {
+            setProperty("user", profile.user)
+            setProperty("password", password)
+        }
+        val parser = UrlParser.parse(jdbcUrl, properties)
+            ?: throw IllegalArgumentException("无法解析数据库地址")
+        val opened = MariaDbConnection.newConnection(parser, null)
         try {
             opened.autoCommit = true
             val meta = opened.metaData
