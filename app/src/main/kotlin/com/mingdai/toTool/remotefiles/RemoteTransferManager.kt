@@ -56,7 +56,7 @@ internal object RemoteTransferManager {
     fun startUpload(context: Context, request: RemoteUploadRequest) {
         val app = context.applicationContext
         ensureLoaded(app)
-        start(app, request.host, TransferDirection.UPLOAD, remotePathJoin(request.remoteDir, request.name), request.name) { handle ->
+        start(app, request.host, TransferDirection.UPLOAD, remotePathJoin(request.remoteDir, request.name), request.name, request.size ?: -1L) { handle ->
             val input = app.contentResolver.openInputStream(request.uri)
                 ?: throw IOException("无法读取本地文件")
             input.use { stream ->
@@ -68,6 +68,7 @@ internal object RemoteTransferManager {
                     canceled = { handle.canceled.get() },
                 )
             }
+            null
         }
     }
 
