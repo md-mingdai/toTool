@@ -108,14 +108,31 @@ internal class ShellRun {
     var stopped = false
         private set
 
+    /** `sh -c` 的进程号，由命令开头打印的 TOTOOL_PID 行解析而来。 */
+    @Volatile
+    var pid: Int = 0
+
+    @Volatile
+    private var killTreeCleanup: (() -> Unit)? = null
+
+    internal fun attachKillTree(cleanup: () -> Unit) {
+        killTreeCleanup = cleanup
+    }
+
     /**
-     * 结束 Shell 进程。它启动的后台子进程不一定会跟着退出。
-     * destroy() 是一次 Binder 调用，放到单独的线程里做，免得卡住界面线程。
+     * 结束 Shell 进程，并尽可能杀掉它派生的子进程
+     * （&& 后面的命令、后台任务等都以 sh 为父进程）。
+     * destroy() 和清理都放到单独的线程里，免得卡住界面线程。
      */
     fun stop() {
         stopped = true
         val target = process ?: return
         thread(name = "shell-stop", isDaemon = true) {
+            try {
+                killTreeCleanup?.invoke()
+            } catch (e: Throwable) {
+                // 清理失败也继续结束主进程
+            }
             try {
                 target.destroy()
             } catch (e: Throwable) {
@@ -241,15 +258,47 @@ internal fun runShizukuShell(
     onLine: (isError: Boolean, line: String) -> Unit,
 ): Int {
     // sh -c 后的第一个参数会成为 $0，所以再放一个 "sh"，后面的 arguments 才是 $1、$2…
-    val command = arrayOf("sh", "-c", script, "sh") + arguments.toTypedArray()
+    // 开头打印 PID，停止时用 pkill -P 清掉 && 后面的子进程。
+    val effectiveScript = "echo TOTOOL_PID=\$\$\n$script"
+    val command = arrayOf("sh", "-c", effectiveScript, "sh") + arguments.toTypedArray()
     val process = newRemoteProcess(command)
     run.process = process
+    run.attachKillTree {
+        val pid = run.pid
+        if (pid > 0) {
+            runCatching {
+                newRemoteProcess(
+                    arrayOf(
+                        "sh",
+                        "-c",
+                        "pkill -KILL -P $pid 2>/dev/null; " +
+                            "pkill -KILL -P $pid 2>/dev/null; " +
+                            "pkill -KILL -P $pid 2>/dev/null",
+                        "sh",
+                    ),
+                ).waitFor()
+            }
+        }
+    }
     // 启动的同时刚好点了停止：进程还没登记上，stop() 没能结束它
     if (run.stopped) {
         try {
             process.destroy()
         } catch (e: Throwable) {
             // 忽略
+        }
+    }
+    val pidPattern = Regex("^TOTOOL_PID=(\\d+)$")
+    val outputHandler: (Boolean, String) -> Unit = { isError, line ->
+        if (!isError) {
+            val match = pidPattern.matchEntire(line.trim())
+            if (match != null) {
+                run.pid = match.groupValues[1].toIntOrNull() ?: 0
+            } else {
+                onLine(false, line)
+            }
+        } else {
+            onLine(true, line)
         }
     }
     // 三条管道各取一次、各留一个引用：后面关闭用的就是读取线程正在读的那个流
@@ -281,8 +330,8 @@ internal fun runShizukuShell(
         }
         null
     }
-    val outThread = pumpStream(stdout, false, onLine)
-    val errThread = pumpStream(stderr, true, onLine)
+    val outThread = pumpStream(stdout, false, outputHandler)
+    val errThread = pumpStream(stderr, true, outputHandler)
     val code = process.waitFor()
     // 进程结束后关闭标准输入，叫醒可能被管道写满卡住的写入线程。
     try {

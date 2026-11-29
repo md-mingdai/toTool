@@ -30,13 +30,26 @@ class HighPermissionRun {
     @Volatile
     private var stopper: (() -> Unit)? = null
 
+    /** Root 模式下解析到的 sh 进程号，用于清理 && 后面的子进程。 */
+    @Volatile
+    var pid: Int = 0
+
+    @Volatile
+    var killTree: (() -> Unit)? = null
+
     internal fun bind(stopper: () -> Unit) {
         this.stopper = stopper
     }
 
     fun stop() {
         stopped = true
-        runCatching { stopper?.invoke() }
+        val killer = killTree
+        val stopAction = stopper
+        if (killer == null && stopAction == null) return
+        thread(name = "highpermission-stop", isDaemon = true) {
+            if (killer != null) runCatching { killer.invoke() }
+            if (stopAction != null) runCatching { stopAction.invoke() }
+        }
     }
 }
 
@@ -133,14 +146,42 @@ object HighPermissionManager {
         run: HighPermissionRun,
         onLine: (isError: Boolean, line: String) -> Unit,
     ): Int {
+        val effectiveScript = "echo TOTOOL_PID=\$\$\n$script"
         val command = buildString {
-            append("sh -c ").append(quote(script)).append(" sh")
+            append("sh -c ").append(quote(effectiveScript)).append(" sh")
             arguments.forEach { append(' ').append(quote(it)) }
         }
         val process = ProcessBuilder("su", "-c", command).start()
         run.bind {
             thread(name = "highpermission-root-stop", isDaemon = true) {
                 runCatching { process.destroy() }
+            }
+        }
+        run.killTree = {
+            val pid = run.pid
+            if (pid > 0) {
+                runCatching {
+                    ProcessBuilder(
+                        "su",
+                        "-c",
+                        "pkill -KILL -P $pid 2>/dev/null; " +
+                            "pkill -KILL -P $pid 2>/dev/null; " +
+                            "pkill -KILL -P $pid 2>/dev/null",
+                    ).start().waitFor()
+                }
+            }
+        }
+        val pidPattern = Regex("^TOTOOL_PID=(\\d+)$")
+        val outputHandler: (Boolean, String) -> Unit = { isError, line ->
+            if (!isError) {
+                val match = pidPattern.matchEntire(line.trim())
+                if (match != null) {
+                    run.pid = match.groupValues[1].toIntOrNull() ?: 0
+                } else {
+                    onLine(false, line)
+                }
+            } else {
+                onLine(true, line)
             }
         }
         val stdin = process.outputStream
@@ -158,8 +199,8 @@ object HighPermissionManager {
             runCatching { stdin.close() }
             null
         }
-        val out = pumpStream(process.inputStream, false, onLine)
-        val err = pumpStream(process.errorStream, true, onLine)
+        val out = pumpStream(process.inputStream, false, outputHandler)
+        val err = pumpStream(process.errorStream, true, outputHandler)
         val code = process.waitFor()
         runCatching { stdin.close() }
         stdinThread?.join(800)

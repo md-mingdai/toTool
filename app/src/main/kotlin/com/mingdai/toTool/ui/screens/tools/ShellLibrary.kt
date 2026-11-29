@@ -19,6 +19,7 @@ internal data class SavedShellScript(
     val bytes: Int,
     val savedAt: Long,
     val text: String,
+    val note: String = "",
 ) {
     val lineCount: Int = text.trimEnd('\n').count { it == '\n' } + 1
 
@@ -34,6 +35,8 @@ internal data class ShellHistoryEntry(
     val exitCode: Int?,
     val stopped: Boolean,
     val failed: Boolean,
+    val running: Boolean = false,
+    val text: String? = null,
 )
 
 internal object ShellLibrary {
@@ -68,6 +71,7 @@ internal object ShellLibrary {
                 bytes = item.optInt("bytes", text.toByteArray(Charsets.UTF_8).size),
                 savedAt = item.optLong("savedAt", 0L),
                 text = text,
+                note = item.optString("note", ""),
             )
         }
         return result.sortedByDescending { it.savedAt }
@@ -112,6 +116,21 @@ internal object ShellLibrary {
     }
 
     @Synchronized
+    fun saveScriptText(context: Context, name: String, text: String): SavedShellScript {
+        val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+        return saveScript(context, ShellScript(name, normalized, normalized.toByteArray(Charsets.UTF_8).size))
+    }
+
+    @Synchronized
+    fun updateScript(context: Context, id: String, note: String): List<SavedShellScript> {
+        val all = loadScripts(context).map {
+            if (it.id == id) it.copy(note = note.trim().take(500)) else it
+        }
+        writeMeta(context, all)
+        return all
+    }
+
+    @Synchronized
     fun loadHistory(context: Context): List<ShellHistoryEntry> {
         val array = readArray(historyFile(context)) ?: return emptyList()
         val result = mutableListOf<ShellHistoryEntry>()
@@ -126,6 +145,8 @@ internal object ShellLibrary {
                 exitCode = if (item.isNull("exitCode")) null else item.optInt("exitCode"),
                 stopped = item.optBoolean("stopped", false),
                 failed = item.optBoolean("failed", false),
+                running = item.optBoolean("running", false),
+                text = if (item.isNull("text")) null else item.optString("text"),
             )
         }
         return result
@@ -136,6 +157,22 @@ internal object ShellLibrary {
         val all = (listOf(entry) + loadHistory(context))
             .distinctBy { it.id }
             .take(MAX_HISTORY)
+        writeHistory(context, all)
+        return all
+    }
+
+    @Synchronized
+    fun updateHistory(
+        context: Context,
+        id: String,
+        transform: (ShellHistoryEntry) -> ShellHistoryEntry,
+    ): List<ShellHistoryEntry> {
+        val all = loadHistory(context).map { if (it.id == id) transform(it) else it }
+        writeHistory(context, all)
+        return all
+    }
+
+    private fun writeHistory(context: Context, all: List<ShellHistoryEntry>) {
         val array = JSONArray()
         all.forEach { item ->
             array.put(
@@ -148,11 +185,12 @@ internal object ShellLibrary {
                     put("exitCode", item.exitCode ?: JSONObject.NULL)
                     put("stopped", item.stopped)
                     put("failed", item.failed)
+                    put("running", item.running)
+                    put("text", item.text ?: JSONObject.NULL)
                 },
             )
         }
         writeAtomically(historyFile(context), array.toString())
-        return all
     }
 
     @Synchronized
@@ -169,6 +207,7 @@ internal object ShellLibrary {
                     put("name", script.name)
                     put("bytes", script.bytes)
                     put("savedAt", script.savedAt)
+                    put("note", script.note)
                 },
             )
         }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -29,10 +30,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -56,6 +59,15 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.mingdai.toTool.background.BackgroundTask
+import com.mingdai.toTool.background.BackgroundTaskRegistry
+import com.mingdai.toTool.permission.HighPermissionManager
+import com.mingdai.toTool.permission.HighPermissionRun
+import com.mingdai.toTool.permission.HighPermissionStatus
+import com.mingdai.toTool.permission.HighPermissionStrategy
+import com.mingdai.toTool.shizuku.ShizukuAccess
+import com.mingdai.toTool.shizuku.ShizukuState
+import com.mingdai.toTool.ui.components.AppDialog
 import com.mingdai.toTool.ui.components.HintText
 import com.mingdai.toTool.ui.components.KeepScreenOn
 import com.mingdai.toTool.ui.components.PrimaryButton
@@ -65,12 +77,6 @@ import com.mingdai.toTool.ui.components.SelectChip
 import com.mingdai.toTool.ui.components.ToolBody
 import com.mingdai.toTool.ui.components.WarnColor
 import com.mingdai.toTool.ui.components.copyText
-import com.mingdai.toTool.shizuku.ShizukuAccess
-import com.mingdai.toTool.shizuku.ShizukuState
-import com.mingdai.toTool.permission.HighPermissionManager
-import com.mingdai.toTool.permission.HighPermissionRun
-import com.mingdai.toTool.permission.HighPermissionStatus
-import com.mingdai.toTool.permission.HighPermissionStrategy
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,31 +84,29 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /*
- * 执行 Shell 指令：向 Shizuku 申请授权，然后执行单条命令或导入的 .sh 脚本，把输出实时打印成日志。
+ * 执行 Shell 指令：向 Shizuku / Root 申请权限，执行单条命令或脚本，把输出实时打印成日志。
  * 后台部分（状态检查、远程进程、日志缓冲）在 ShizukuShell.kt。
  */
 
-/** 日志窗口的最大高度；输出更多时在窗口里滚动。 */
 private val LogMaxHeight = 420.dp
-
-/** 导入脚本后，预览显示的行数。 */
 private const val SCRIPT_PREVIEW_LINES = 8
-
 private val OkColor = Color(0xFF34C759)
 
-/** 命令输入框下面的示例，点一下就填进去。 */
 private val ExampleCommands = listOf(
     "id",
     "getprop ro.product.model",
@@ -113,18 +117,64 @@ private val ExampleCommands = listOf(
 
 private class StatusInfo(val title: String, val detail: String, val accent: Color)
 
+private enum class ShellTab(val label: String) { COMMAND("执行命令"), SCRIPTS("脚本库") }
+
+/**
+ * 跨页面保留的 Shell 运行状态。命令在应用级作用域执行，离开工具页时是否停止由
+ * [backgroundRequested] 决定；日志也放在这里，回到页面还能接着看。
+ */
+internal object ShellSession {
+    val log = ShellLog()
+
+    private val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+
+    private val _historyRevision = MutableStateFlow(0)
+    val historyRevision: StateFlow<Int> = _historyRevision.asStateFlow()
+
+    @Volatile
+    var run: HighPermissionRun? = null
+
+    @Volatile
+    var backgroundRequested = false
+        private set
+
+    internal fun begin(background: Boolean) {
+        log.clear()
+        backgroundRequested = background
+        _running.value = true
+    }
+
+    internal fun attach(run: HighPermissionRun) {
+        this.run = run
+    }
+
+    internal fun finish() {
+        run = null
+        backgroundRequested = false
+        _running.value = false
+    }
+
+    fun stop() {
+        run?.stop()
+    }
+
+    internal fun bumpHistory() {
+        _historyRevision.value++
+    }
+}
+
 @Composable
 fun ShellTool(padding: PaddingValues) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
 
-    /* ───────── Shizuku 状态 ───────── */
+    /* ───────── 高级权限状态 ───────── */
 
     var state by remember { mutableStateOf(ShizukuAccess.state(context)) }
     var identity by remember { mutableStateOf<String?>(null) }
     var highStatus by remember { mutableStateOf(HighPermissionManager.status(context)) }
-    // 刚进页面时 Binder 可能还在路上：先显示“正在连接”，过一会儿还没来才当作“没有运行”
     var settled by remember { mutableStateOf(false) }
 
     fun refresh() {
@@ -140,7 +190,6 @@ fun ShellTool(padding: PaddingValues) {
         settled = true
     }
 
-    // Binder 到达 / 断开、授权结果回来，都重新读一遍状态（这些回调都在主线程）
     DisposableEffect(Unit) {
         val onReceived = Shizuku.OnBinderReceivedListener { refresh() }
         val onDead = Shizuku.OnBinderDeadListener { refresh() }
@@ -155,7 +204,6 @@ fun ShellTool(padding: PaddingValues) {
         }
     }
 
-    // 回到前台时再读一遍（用户可能刚从 Shizuku 里授权 / 启动服务回来）
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -167,38 +215,41 @@ fun ShellTool(padding: PaddingValues) {
 
     /* ───────── 输入、日志、执行 ───────── */
 
+    var tab by rememberSaveable { mutableStateOf(ShellTab.COMMAND) }
     var command by rememberSaveable { mutableStateOf("") }
     var script by remember { mutableStateOf<ShellScript?>(null) }
     var scriptArgs by rememberSaveable { mutableStateOf("") }
     var fixedStdin by rememberSaveable { mutableStateOf(false) }
     var stdinText by rememberSaveable { mutableStateOf("") }
-    var running by remember { mutableStateOf(false) }
-    var currentRun by remember { mutableStateOf<HighPermissionRun?>(null) }
+    var backgroundRun by rememberSaveable { mutableStateOf(false) }
     var savedScripts by remember { mutableStateOf<List<SavedShellScript>>(emptyList()) }
     var history by remember { mutableStateOf<List<ShellHistoryEntry>>(emptyList()) }
+    val running by ShellSession.running.collectAsState()
+    val historyRevision by ShellSession.historyRevision.collectAsState()
     val colors = MiuixTheme.colorScheme
 
+    var noteTarget by remember { mutableStateOf<SavedShellScript?>(null) }
+    var noteDraft by remember { mutableStateOf("") }
+
     LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) {
-            ShellLibrary.loadScripts(context) to ShellLibrary.loadHistory(context)
-        }
-        savedScripts = loaded.first
-        history = loaded.second
-        // 重开工具时恢复最近导入的脚本，脚本库仍然可以切换到其它条目。
+        val loaded = withContext(Dispatchers.IO) { ShellLibrary.loadScripts(context) }
+        savedScripts = loaded
         if (script == null) {
-            script = loaded.first.firstOrNull()?.toShellScript()
+            script = loaded.firstOrNull()?.toShellScript()
         }
     }
 
-    val log = remember { ShellLog() }
+    LaunchedEffect(historyRevision) {
+        history = withContext(Dispatchers.IO) { ShellLibrary.loadHistory(context) }
+    }
+
+    val log = ShellSession.log
     var lines by remember { mutableStateOf<List<ShellLine>>(emptyList()) }
     var dropped by remember { mutableIntStateOf(0) }
     var shownVersion by remember { mutableLongStateOf(-1L) }
     val logState = rememberLazyListState()
     val pageScroll = rememberScrollState()
 
-    // 把缓冲里的日志同步到界面。同步前如果已经停在最底部，同步后继续跟到最新一行；
-    // 用户往上翻着看的时候不去打扰。
     fun syncLog() {
         val version = log.version()
         if (version == shownVersion) return
@@ -214,7 +265,6 @@ fun ShellTool(padding: PaddingValues) {
         }
     }
 
-    // 运行期间每 100 ms 同步一次；结束（running 变 false）时再同步一次，保证最后几行不丢
     LaunchedEffect(running) {
         while (true) {
             syncLog()
@@ -223,9 +273,13 @@ fun ShellTool(padding: PaddingValues) {
         }
     }
 
-    // 离开页面时结束还在跑的命令
+    // 只有明确选择后台运行时，离开页面才不停止命令。
     DisposableEffect(Unit) {
-        onDispose { currentRun?.stop() }
+        onDispose {
+            if (!ShellSession.backgroundRequested) {
+                ShellSession.stop()
+            }
+        }
     }
 
     KeepScreenOn(running)
@@ -243,23 +297,55 @@ fun ShellTool(padding: PaddingValues) {
             return
         }
         focusManager.clearFocus()
+        val appContext = context.applicationContext
         val run = HighPermissionRun()
-        currentRun = run
-        running = true
+        ShellSession.begin(backgroundRun)
+        ShellSession.attach(run)
         val startedEpoch = System.currentTimeMillis()
         log.add(ShellLineKind.INFO, "[${clockNow()}] $ $shown")
         scope.launch {
-            // 等日志窗口排好版，再把页面滚到底，让用户看得到输出
             delay(150)
             pageScroll.animateScrollTo(pageScroll.maxValue)
         }
-        scope.launch {
+
+        val entry = ShellHistoryEntry(
+            id = UUID.randomUUID().toString(),
+            title = shown.take(500),
+            kind = historyKind,
+            startedAt = startedEpoch,
+            durationMs = 0L,
+            exitCode = null,
+            stopped = false,
+            failed = false,
+            running = true,
+            text = text,
+        )
+        history = listOf(entry) + history
+        val taskId = BackgroundTaskRegistry.newId("shell")
+        BackgroundTaskRegistry.add(
+            appContext,
+            BackgroundTask(
+                id = taskId,
+                toolId = "dev_shell",
+                title = "Shell · ${describeCommand(shown)}",
+                detail = "运行中…",
+                keepAlive = backgroundRun,
+                cancel = { ShellSession.stop() },
+            ),
+            keepAlive = backgroundRun,
+        )
+
+        BackgroundTaskRegistry.scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { ShellLibrary.appendHistory(appContext, entry) }
+            }
+            ShellSession.bumpHistory()
             val started = SystemClock.elapsedRealtime()
             var exitCode = 0
             var failure: String? = null
             try {
                 exitCode = withContext(Dispatchers.IO) {
-                    HighPermissionManager.execute(context, text, arguments, stdinValue, run) { isError, line ->
+                    HighPermissionManager.execute(appContext, text, arguments, stdinValue, run) { isError, line ->
                         log.add(if (isError) ShellLineKind.ERR else ShellLineKind.OUT, line)
                     }
                 }
@@ -277,26 +363,39 @@ fun ShellTool(padding: PaddingValues) {
                 exitCode == 0 -> log.add(ShellLineKind.OK, "[完成] 退出码 0 · 用时 $seconds 秒")
                 else -> log.add(ShellLineKind.FAIL, "[结束] 退出码 $exitCode · 用时 $seconds 秒")
             }
-            currentRun = null
-            running = false
-            // 启动失败往往是授权被撤销、服务已经停止：重新读一遍状态
+            ShellSession.finish()
+            BackgroundTaskRegistry.remove(taskId)
             if (problem != null) refresh()
-            val entry = ShellHistoryEntry(
-                id = UUID.randomUUID().toString(),
-                title = shown.take(500),
-                kind = historyKind,
-                startedAt = startedEpoch,
+            val completed = entry.copy(
                 durationMs = elapsedMs,
                 exitCode = if (problem != null || run.stopped) null else exitCode,
                 stopped = run.stopped,
                 failed = problem != null,
+                running = false,
             )
-            try {
-                history = withContext(Dispatchers.IO) {
-                    ShellLibrary.appendHistory(context, entry)
-                }
-            } catch (e: Exception) {
-                // 历史写入失败不影响本次执行结果
+            withContext(Dispatchers.IO) {
+                runCatching { ShellLibrary.appendHistory(appContext, completed) }
+            }
+            ShellSession.bumpHistory()
+        }
+    }
+
+    fun addHistoryToLibrary(entry: ShellHistoryEntry) {
+        val text = entry.text?.takeIf { it.isNotBlank() } ?: return
+        val base = entry.title.lineSequence().firstOrNull()?.trim().orEmpty()
+            .ifBlank { "历史命令" }
+            .take(40)
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        val name = if (base.endsWith(".sh")) base else "$base.sh"
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { ShellLibrary.saveScriptText(context, name, text) }.getOrNull()
+            }
+            if (saved != null) {
+                savedScripts = withContext(Dispatchers.IO) { ShellLibrary.loadScripts(context) }
+                Toast.makeText(context, "已加入脚本库：${saved.name}", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "加入脚本库失败", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -378,285 +477,412 @@ fun ShellTool(padding: PaddingValues) {
             HighPermissionRootCard(status = highStatus, onRecheck = { refresh() })
         }
 
-        SectionLabel("执行单条命令")
-        TextField(
-            value = command,
-            onValueChange = { command = it },
-            label = "要执行的命令",
-            modifier = Modifier.fillMaxWidth(),
-            minLines = 2,
-            maxLines = 8,
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.None,
-                autoCorrectEnabled = false,
-            ),
-        )
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            ExampleCommands.forEach { example ->
-                SelectChip(selected = false, onClick = { command = example }, label = example)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("后台运行", style = MiuixTheme.textStyles.body2)
+                Text(
+                    "离开工具页后继续执行命令或脚本；可在通知栏或任务抽屉里停止",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = colors.onSurfaceVariantSummary,
+                )
+            }
+            Switch(
+                checked = backgroundRun,
+                onCheckedChange = { backgroundRun = it },
+                enabled = !running,
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ShellTab.entries.forEach { option ->
+                SelectChip(
+                    selected = tab == option,
+                    onClick = { tab = option },
+                    label = option.label,
+                )
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PrimaryButton(
-                onClick = { execute(describeCommand(command), command.trim()) },
-                enabled = canRun && command.isNotBlank(),
-                modifier = Modifier.weight(1f),
-            ) { Text("执行") }
-            SecondaryButton(
-                onClick = { currentRun?.stop() },
-                enabled = running,
-                modifier = Modifier.weight(1f),
-            ) { Text("停止") }
-        }
 
-        SectionLabel("执行脚本文件")
-        val importedScript = script
-        if (importedScript == null) {
-            SecondaryButton(
-                onClick = { scriptPicker.launch(arrayOf("*/*")) },
+        if (tab == ShellTab.COMMAND) {
+            SectionLabel("执行单条命令")
+            TextField(
+                value = command,
+                onValueChange = { command = it },
+                label = "要执行的命令",
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !running,
-            ) { Text("导入 .sh 脚本文件") }
-        } else {
-            ScriptCard(
-                script = importedScript,
-                canRun = canRun,
-                busy = running,
-                args = scriptArgs,
-                onArgsChange = { scriptArgs = it },
-                fixedStdin = fixedStdin,
-                onFixedStdinChange = { fixedStdin = it },
-                stdinText = stdinText,
-                onStdinTextChange = { stdinText = it },
-                onRun = {
-                    val arguments = parseShellArguments(scriptArgs)
-                    execute(
-                        "脚本 ${importedScript.name}（${importedScript.lineCount} 行）" +
-                            if (arguments.isEmpty()) "" else " + ${arguments.size} 个参数",
-                        importedScript.text,
-                        arguments,
-                        if (fixedStdin) stdinText else null,
-                        historyKind = "script",
-                    )
-                },
-                onReplace = { scriptPicker.launch(arrayOf("*/*")) },
-                onRemove = { script = null },
+                minLines = 2,
+                maxLines = 8,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                ),
             )
-        }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ExampleCommands.forEach { example ->
+                    SelectChip(selected = false, onClick = { command = example }, label = example)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PrimaryButton(
+                    onClick = { execute(describeCommand(command), command.trim()) },
+                    enabled = canRun && command.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                ) { Text("执行") }
+                SecondaryButton(
+                    onClick = { ShellSession.stop() },
+                    enabled = running,
+                    modifier = Modifier.weight(1f),
+                ) { Text("停止") }
+            }
 
-        SectionLabel("脚本库")
-        if (savedScripts.isEmpty()) {
-            Text(
-                "导入的 .sh 脚本会保存在这里，重启后仍可载入。",
-                style = MiuixTheme.textStyles.footnote1,
-                color = colors.onSurfaceVariantSummary,
-            )
-        } else {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    savedScripts.forEachIndexed { index, saved ->
-                        if (index > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(colors.secondaryContainer),
-                            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) { SectionLabel(if (running) "日志 · 运行中…" else "日志") }
+                val hasLog = lines.isNotEmpty()
+                IconButton(
+                    onClick = { copyText(context, log.plainText(), "日志") },
+                    enabled = hasLog,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = "复制日志",
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = { exportPicker.launch("shell-log-${fileStamp()}.txt") },
+                    enabled = hasLog,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Save,
+                        contentDescription = "导出日志",
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        log.clear()
+                        syncLog()
+                    },
+                    enabled = hasLog && !running,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "清空日志",
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            LogPane(lines = lines, dropped = dropped, listState = logState)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) { SectionLabel("运行历史") }
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { ShellLibrary.clearHistory(context) }
+                            ShellSession.bumpHistory()
                         }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !running) {
-                                    script = saved.toShellScript()
-                                    Toast.makeText(context, "已载入 ${saved.name}", Toast.LENGTH_SHORT).show()
-                                }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    saved.name,
-                                    style = MiuixTheme.textStyles.body2,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    "${saved.lineCount} 行 · ${historyTime(saved.savedAt)}",
-                                    style = MiuixTheme.textStyles.footnote2,
-                                    color = colors.onSurfaceVariantSummary,
+                    },
+                    enabled = history.isNotEmpty() && !running,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "清空运行历史",
+                        tint = colors.onSurfaceVariantSummary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            if (history.isEmpty()) {
+                Text(
+                    "还没有运行记录。命令和脚本的退出状态会保存在这里。",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colors.onSurfaceVariantSummary,
+                )
+            } else {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column {
+                        history.forEachIndexed { index, entry ->
+                            if (index > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(1.dp)
+                                        .background(colors.secondaryContainer),
                                 )
                             }
-                            Text(
-                                "载入",
-                                style = MiuixTheme.textStyles.footnote1,
-                                color = colors.primary,
-                            )
-                            IconButton(
-                                onClick = {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            ShellLibrary.deleteScript(context, saved.id)
-                                        }
-                                        savedScripts = withContext(Dispatchers.IO) {
-                                            ShellLibrary.loadScripts(context)
-                                        }
-                                        if (script?.text == saved.text) script = null
-                                    }
+                            HistoryRow(
+                                entry = entry,
+                                onCopy = {
+                                    copyText(context, entry.text ?: entry.title, "命令")
                                 },
-                                enabled = !running,
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Delete,
-                                    contentDescription = "删除脚本",
-                                    tint = colors.error,
-                                    modifier = Modifier.size(18.dp),
+                                onSaveToLibrary = entry.text
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?.let { { addHistoryToLibrary(entry) } },
+                            )
+                        }
+                    }
+                }
+            }
+
+            HintText(
+                "命令以设置页选择的高级权限来源（Shizuku 或 Root）执行，能改系统设置、卸载应用、删除文件，确认后再运行。" +
+                    "「停止」会同时清理命令派生的子进程；选择后台运行时离开页面不会中断。",
+            )
+        } else {
+            SectionLabel("执行脚本文件")
+            val importedScript = script
+            if (importedScript == null) {
+                SecondaryButton(
+                    onClick = { scriptPicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !running,
+                ) { Text("导入 .sh 脚本文件") }
+            } else {
+                ScriptCard(
+                    script = importedScript,
+                    canRun = canRun,
+                    busy = running,
+                    args = scriptArgs,
+                    onArgsChange = { scriptArgs = it },
+                    fixedStdin = fixedStdin,
+                    onFixedStdinChange = { fixedStdin = it },
+                    stdinText = stdinText,
+                    onStdinTextChange = { stdinText = it },
+                    onRun = {
+                        val arguments = parseShellArguments(scriptArgs)
+                        execute(
+                            "脚本 ${importedScript.name}（${importedScript.lineCount} 行）" +
+                                if (arguments.isEmpty()) "" else " + ${arguments.size} 个参数",
+                            importedScript.text,
+                            arguments,
+                            if (fixedStdin) stdinText else null,
+                            historyKind = "script",
+                        )
+                    },
+                    onReplace = { scriptPicker.launch(arrayOf("*/*")) },
+                    onRemove = { script = null },
+                )
+            }
+
+            SectionLabel("脚本库")
+            if (savedScripts.isEmpty()) {
+                Text(
+                    "导入的 .sh 脚本会保存在这里，重启后仍可载入。",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colors.onSurfaceVariantSummary,
+                )
+            } else {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column {
+                        savedScripts.forEachIndexed { index, saved ->
+                            if (index > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(1.dp)
+                                        .background(colors.secondaryContainer),
                                 )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !running) {
+                                        script = saved.toShellScript()
+                                        tab = ShellTab.COMMAND
+                                        Toast.makeText(context, "已载入 ${saved.name}", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        saved.name,
+                                        style = MiuixTheme.textStyles.body2,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (saved.note.isNotBlank()) {
+                                        Text(
+                                            saved.note,
+                                            style = MiuixTheme.textStyles.footnote2,
+                                            color = MiuixTheme.colorScheme.primary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Text(
+                                        "${saved.lineCount} 行 · ${historyTime(saved.savedAt)}",
+                                        style = MiuixTheme.textStyles.footnote2,
+                                        color = colors.onSurfaceVariantSummary,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        noteTarget = saved
+                                        noteDraft = saved.note
+                                    },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = "编辑备注",
+                                        tint = colors.onSurfaceVariantSummary,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                ShellLibrary.deleteScript(context, saved.id)
+                                            }
+                                            savedScripts = withContext(Dispatchers.IO) {
+                                                ShellLibrary.loadScripts(context)
+                                            }
+                                            if (script?.text == saved.text) script = null
+                                        }
+                                    },
+                                    enabled = !running,
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = "删除脚本",
+                                        tint = colors.error,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+            HintText("点击脚本可载入并切到「执行命令」；备注只保存在本机，不会写入脚本内容。")
         }
+    }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(modifier = Modifier.weight(1f)) { SectionLabel(if (running) "日志 · 运行中…" else "日志") }
-            val hasLog = lines.isNotEmpty()
-            IconButton(
-                onClick = { copyText(context, log.plainText(), "日志") },
-                enabled = hasLog,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.ContentCopy,
-                    contentDescription = "复制日志",
-                    tint = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
+    val target = noteTarget
+    AppDialog(
+        show = target != null,
+        title = target?.let { "备注 · ${it.name}" } ?: "脚本备注",
+        onDismiss = { noteTarget = null },
+        confirmText = "保存",
+        onConfirm = {
+            val current = noteTarget
+            noteTarget = null
+            if (current != null) {
+                scope.launch {
+                    savedScripts = withContext(Dispatchers.IO) {
+                        ShellLibrary.updateScript(context, current.id, noteDraft)
+                    }
+                }
             }
-            IconButton(
-                onClick = { exportPicker.launch("shell-log-${fileStamp()}.txt") },
-                enabled = hasLog,
-                modifier = Modifier.size(40.dp),
-            ) {
+        },
+    ) {
+        if (target != null) {
+            TextField(
+                value = noteDraft,
+                onValueChange = { noteDraft = it.take(500) },
+                label = "备注",
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 2,
+                maxLines = 5,
+            )
+            Text(
+                "最多 500 字，只显示在脚本库里。",
+                style = MiuixTheme.textStyles.footnote2,
+                color = colors.onSurfaceVariantSummary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HistoryRow(
+    entry: ShellHistoryEntry,
+    onCopy: () -> Unit,
+    onSaveToLibrary: (() -> Unit)?,
+) {
+    val colors = MiuixTheme.colorScheme
+    val status = when {
+        entry.running -> "运行中"
+        entry.failed -> "失败"
+        entry.stopped -> "已停止"
+        entry.exitCode == 0 -> "成功"
+        entry.exitCode != null -> "退出码 ${entry.exitCode}"
+        else -> "未知"
+    }
+    val statusColor = when {
+        entry.running -> colors.primary
+        entry.failed -> colors.error
+        entry.stopped -> colors.onSurfaceVariantSummary
+        entry.exitCode == 0 -> OkColor
+        else -> WarnColor
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    entry.title,
+                    style = MiuixTheme.textStyles.body2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(status, style = MiuixTheme.textStyles.footnote1, color = statusColor)
+            }
+            Text(
+                "${if (entry.kind == "script") "脚本" else "命令"} · " +
+                    "${historyTime(entry.startedAt)} · " +
+                    if (entry.running) "进行中" else historyDuration(entry.durationMs),
+                style = MiuixTheme.textStyles.footnote2,
+                color = colors.onSurfaceVariantSummary,
+            )
+        }
+        IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) {
+            Icon(
+                imageVector = Icons.Filled.ContentCopy,
+                contentDescription = "复制命令原文",
+                tint = colors.onSurfaceVariantSummary,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        if (onSaveToLibrary != null) {
+            IconButton(onClick = onSaveToLibrary, modifier = Modifier.size(34.dp)) {
                 Icon(
                     imageVector = Icons.Filled.Save,
-                    contentDescription = "导出日志",
-                    tint = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            IconButton(
-                onClick = {
-                    log.clear()
-                    syncLog()
-                },
-                enabled = hasLog && !running,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Delete,
-                    contentDescription = "清空日志",
-                    tint = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-        LogPane(lines = lines, dropped = dropped, listState = logState)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(modifier = Modifier.weight(1f)) { SectionLabel("运行历史") }
-            IconButton(
-                onClick = {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { ShellLibrary.clearHistory(context) }
-                        history = emptyList()
-                    }
-                },
-                enabled = history.isNotEmpty() && !running,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Delete,
-                    contentDescription = "清空运行历史",
+                    contentDescription = "加入脚本库",
                     tint = colors.onSurfaceVariantSummary,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(17.dp),
                 )
             }
         }
-        if (history.isEmpty()) {
-            Text(
-                "还没有运行记录。命令和脚本的退出状态会保存在这里。",
-                style = MiuixTheme.textStyles.footnote1,
-                color = colors.onSurfaceVariantSummary,
-            )
-        } else {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    history.forEachIndexed { index, entry ->
-                        if (index > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(colors.secondaryContainer),
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    entry.title,
-                                    style = MiuixTheme.textStyles.body2,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                val status = when {
-                                    entry.failed -> "失败"
-                                    entry.stopped -> "已停止"
-                                    entry.exitCode == 0 -> "成功"
-                                    entry.exitCode != null -> "退出码 ${entry.exitCode}"
-                                    else -> "未知"
-                                }
-                                Text(
-                                    status,
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = when {
-                                        entry.failed -> colors.error
-                                        entry.stopped -> colors.onSurfaceVariantSummary
-                                        entry.exitCode == 0 -> OkColor
-                                        else -> WarnColor
-                                    },
-                                )
-                            }
-                            Text(
-                                "${if (entry.kind == "script") "脚本" else "命令"} · " +
-                                    "${historyTime(entry.startedAt)} · ${historyDuration(entry.durationMs)}",
-                                style = MiuixTheme.textStyles.footnote2,
-                                color = colors.onSurfaceVariantSummary,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        HintText("命令以设置页选择的高级权限来源（Shizuku 或 Root）执行，能改系统设置、卸载应用、删除文件，确认后再运行。「停止」只结束 Shell 进程，它留下的后台子进程不一定会退出。")
     }
 }
 
@@ -909,7 +1135,6 @@ internal fun LogPane(
                 modifier = Modifier.padding(16.dp),
             )
         } else {
-            // 固定上限高度：外层页面本身可以滚动，日志窗口必须有确定的高度才能放进去
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxWidth().heightIn(max = LogMaxHeight),
@@ -959,7 +1184,6 @@ private fun clockNow(): String = SimpleDateFormat("HH:mm:ss", Locale.getDefault(
 
 private fun fileStamp(): String = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 
-/** 日志里“正在执行”那一行显示的命令：多行命令只显示第一行，并注明总行数。 */
 private fun describeCommand(text: String): String {
     val all = text.trim().lines()
     val first = all.first().let { if (it.length > 200) it.take(200) + "…" else it }
