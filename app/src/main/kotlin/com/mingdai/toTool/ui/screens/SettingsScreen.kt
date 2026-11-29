@@ -57,6 +57,7 @@ import com.mingdai.toTool.ui.components.AppDialog
 import com.mingdai.toTool.ui.components.SelectChip
 import com.mingdai.toTool.ui.components.ColorWheelPicker
 import com.mingdai.toTool.ui.components.toolShortcutBitmap
+import com.mingdai.toTool.storage.ManageSpaceActivity
 import com.mingdai.toTool.ui.theme.ThemeMode
 import com.mingdai.toTool.permission.HighPermissionManager
 import com.mingdai.toTool.permission.HighPermissionStrategy
@@ -291,6 +292,15 @@ fun SettingsScreen(navController: NavHostController) {
             // ── 数据 ─────────────────────────────────────────────
             SmallTitle(text = "数据")
             Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                ArrowPreference(
+                    title = "存储空间管理",
+                    summary = "查看应用文件、缓存、数据库和偏好设置的占用，并清理缓存",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(context, ManageSpaceActivity::class.java))
+                        }
+                    },
+                )
                 ArrowPreference(
                     title = "清除全部收藏",
                     summary = if (favoriteCount == 0) "还没有收藏的工具" else "已收藏 $favoriteCount 个工具",
