@@ -25,7 +25,7 @@
 ### 浏览器投屏
 
 - 使用 MediaProjection 捕获屏幕，以 MJPEG 映射到局域网网页；端口从 1027 开始，占用时自动向上扫描到 1127。
-- 网页无需插件即可查看画面；配置 Shizuku / Root 高级权限后可选开启系统播放音频转发：Shizuku 就绪时优先使用 scrcpy 同款 REMOTE_SUBMIX，否则回退到 AudioPlaybackCapture（Android 10+，部分应用会拒绝捕获）。
+- 网页无需插件即可查看画面；配置 Shizuku / Root 高级权限后可选开启系统播放音频转发：Shizuku 就绪时优先使用 系统 REMOTE_SUBMIX，否则回退到 AudioPlaybackCapture（Android 10+，部分应用会拒绝捕获）。
 - 投屏由前台服务维持，退出工具页不会停止；当前不提供身份校验，请只在可信局域网使用。
 
 ### 条码处理
@@ -208,7 +208,6 @@
 - KernelSU / Magisk：快速重启（软重启）的概念参考。
 - [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel)：TUN 报文与 SOCKS5 TCP / UDP 的转换（MIT），通过 `com.zaneschepke:hevtunnel` AAR（Apache-2.0）引入。
 - [AndroidSVG](https://github.com/BigBadaboom/androidsvg)：格式转换中的 SVG 渲染（Apache-2.0）。
-- [scrcpy](https://github.com/Genymobile/scrcpy)：浏览器投屏的 REMOTE_SUBMIX 音频转发方案参考。该项目使用 Apache-2.0，本项目未复制其代码。
 - [latex](https://github.com/huarangmeng/latex)：数学公式的 LaTeX 渲染（MIT）；配套 KaTeX 字体（SIL OFL 1.1）。
 - [MariaDB Connector/J](https://github.com/mariadb-corporation/mariadb-connector-j)：MySQL / MariaDB JDBC 驱动（LGPL-2.1-or-later）。
 - [commonmark-java](https://github.com/commonmark/commonmark-java)：Markdown / GFM 解析（BSD-2-Clause）。

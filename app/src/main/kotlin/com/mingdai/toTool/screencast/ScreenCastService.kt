@@ -124,6 +124,7 @@ class ScreenCastService : Service() {
                 port = port,
                 width = width,
                 height = height,
+                advanced = audioEnabled,
                 audio = false,
             ),
         )

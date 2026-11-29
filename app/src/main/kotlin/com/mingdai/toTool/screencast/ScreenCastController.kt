@@ -15,6 +15,7 @@ data class ScreenCastState(
     val port: Int? = null,
     val width: Int = 0,
     val height: Int = 0,
+    val advanced: Boolean = false,
     val audio: Boolean = false,
     val audioBackend: String = "",
     val audioError: String? = null,
@@ -38,7 +39,7 @@ object ScreenCastController {
 
     private val mutableAudio = MutableSharedFlow<ByteArray>(
         replay = 0,
-        extraBufferCapacity = 16,
+        extraBufferCapacity = 4,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     internal val audioFrames: SharedFlow<ByteArray> get() = mutableAudio.asSharedFlow()

@@ -13,7 +13,7 @@ import rikka.shizuku.Shizuku
 
 /**
  * 主进程侧的 REMOTE_SUBMIX 客户端。Shizuku 就绪时绑定 UserService，
- * 让 shell/root 进程打开 scrcpy 同款音频源；绑定或启动失败时回调
+ * 让 shell/root 进程打开系统 REMOTE_SUBMIX 音频源；绑定或启动失败时回调
  * [onFailed]，投屏服务会回退到 AudioPlaybackCapture。
  */
 internal class RemoteSubmixAudioCapture(

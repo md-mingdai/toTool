@@ -46,6 +46,7 @@ import com.mingdai.toTool.ui.components.MessageCard
 import com.mingdai.toTool.ui.components.PrimaryButton
 import com.mingdai.toTool.ui.components.SecondaryButton
 import com.mingdai.toTool.ui.components.SectionLabel
+import com.mingdai.toTool.ui.components.SelectChip
 import com.mingdai.toTool.ui.components.ToolBody
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -53,9 +54,13 @@ import java.util.Collections
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private enum class CastStrategy(val label: String) {
+    BASIC("基础"),
+    ADVANCED("高级"),
+}
 
 private fun castLocalIpv4(): String? = runCatching {
     Collections.list(NetworkInterface.getNetworkInterfaces())
@@ -72,7 +77,8 @@ fun ScreenCastTool(padding: PaddingValues) {
     val projectionManager = remember {
         context.getSystemService(MediaProjectionManager::class.java)
     }
-    var audioEnabled by rememberSaveable { mutableStateOf(false) }
+    var strategy by rememberSaveable { mutableStateOf(CastStrategy.BASIC) }
+    val advanced = strategy == CastStrategy.ADVANCED
     var error by remember { mutableStateOf<String?>(null) }
     var pendingStart by remember { mutableStateOf(false) }
     var recordGranted by remember {
@@ -101,7 +107,7 @@ fun ScreenCastTool(padding: PaddingValues) {
         recordGranted = granted
         if (!granted) {
             pendingStart = false
-            error = "未授予录音权限，无法转发音频；可以关闭音频后只投画面。"
+            error = "未授予录音权限，无法启动高级捕获；可以切换到基础模式只投画面。"
         }
     }
 
@@ -117,7 +123,7 @@ fun ScreenCastTool(padding: PaddingValues) {
             .setAction(ScreenCastController.ACTION_START)
             .putExtra(ScreenCastController.EXTRA_RESULT_CODE, result.resultCode)
             .putExtra(ScreenCastController.EXTRA_RESULT_DATA, data)
-            .putExtra(ScreenCastController.EXTRA_AUDIO, audioEnabled)
+            .putExtra(ScreenCastController.EXTRA_AUDIO, advanced)
         runCatching { ContextCompat.startForegroundService(context, intent) }
             .onFailure { error = "无法启动投屏服务：${it.message ?: it.javaClass.simpleName}" }
             .onSuccess { error = null }
@@ -138,13 +144,13 @@ fun ScreenCastTool(padding: PaddingValues) {
             error = "当前系统不支持 MediaProjection。"
             return
         }
-        if (audioEnabled) {
+        if (advanced) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                error = "音频转发需要 Android 10 或更高版本。"
+                error = "高级捕获需要 Android 10 或更高版本。"
                 return
             }
             if (!highPermission.ready) {
-                error = "音频转发需要在设置中配置 Shizuku 或 Root 高级权限。"
+                error = "高级捕获需要在设置中配置 Shizuku 或 Root 高级权限。"
                 return
             }
             if (!recordGranted) {
@@ -194,6 +200,11 @@ fun ScreenCastTool(padding: PaddingValues) {
                 )
                 if (state.running) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            if (state.advanced) "高级" else "基础",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
                         Text(
                             "端口 ${state.port ?: "—"}",
                             style = MiuixTheme.textStyles.footnote2,
@@ -246,67 +257,65 @@ fun ScreenCastTool(padding: PaddingValues) {
             }
         }
 
-        SectionLabel("音频转发")
+        SectionLabel("捕获策略")
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("转发系统播放音频", style = MiuixTheme.textStyles.body2)
-                        Text(
-                            if (shizukuReady) "Shizuku 就绪：使用 scrcpy 同款 REMOTE_SUBMIX"
-                            else "未检测到 Shizuku：回退到 AudioPlaybackCapture",
-                            style = MiuixTheme.textStyles.footnote2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CastStrategy.entries.forEach { option ->
+                        SelectChip(
+                            selected = strategy == option,
+                            onClick = { strategy = option },
+                            label = option.label,
+                            enabled = !state.running,
                         )
                     }
-                    Switch(
-                        checked = audioEnabled,
-                        onCheckedChange = { audioEnabled = it },
-                        enabled = !state.running && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
-                    )
                 }
                 Text(
-                    when {
-                        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> "需要 Android 10 或更高版本。"
-                        !highPermission.ready -> "需要先在设置中配置 Shizuku 或 Root 高级权限。"
-                        shizukuReady -> "高级权限：Shizuku · REMOTE_SUBMIX 已就绪"
-                        else -> "高级权限：${highPermission.title} · 使用 AudioPlaybackCapture"
+                    if (advanced) {
+                        "系统投屏权限捕获画面，并通过 Shizuku / Root shell 转发系统音频；需要高级权限和录音权限。"
+                    } else {
+                        "只使用系统投屏权限捕获画面，不转发音频，不需要 Shizuku / Root。"
                     },
                     style = MiuixTheme.textStyles.footnote2,
-                    color = if (highPermission.ready) MiuixTheme.colorScheme.primary
-                    else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
-                if (shizukuReady) {
+                if (advanced) {
                     Text(
-                        "REMOTE_SUBMIX 捕获系统播放时，手机外放可能暂时没有声音。",
+                        when {
+                            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> "需要 Android 10 或更高版本。"
+                            !highPermission.ready -> "需要先在设置中配置 Shizuku 或 Root 高级权限。"
+                            shizukuReady -> "高级权限：Shizuku · REMOTE_SUBMIX 已就绪"
+                            else -> "高级权限：${highPermission.title} · 使用 AudioPlaybackCapture"
+                        },
                         style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-                if (state.running) {
-                    Text(
-                        "当前音频：${
-                            when {
-                                state.audio && state.audioBackend.isNotBlank() -> state.audioBackend
-                                state.audio -> "已开启"
-                                state.audioBackend.isNotBlank() -> state.audioBackend
-                                else -> "未开启"
-                            }
-                        }",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = if (state.audio) MiuixTheme.colorScheme.primary
+                        color = if (highPermission.ready) MiuixTheme.colorScheme.primary
                         else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
-                }
-                state.audioError?.let { message ->
-                    Text(
-                        "音频失败：$message",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.error,
-                    )
+                    if (state.running) {
+                        Text(
+                            "当前音频：${
+                                when {
+                                    state.audio && state.audioBackend.isNotBlank() -> state.audioBackend
+                                    state.audio -> "已开启"
+                                    state.audioBackend.isNotBlank() -> state.audioBackend
+                                    else -> "未开启"
+                                }
+                            }",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = if (state.audio) MiuixTheme.colorScheme.primary
+                            else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    state.audioError?.let { message ->
+                        Text(
+                            "音频失败：$message",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.error,
+                        )
+                    }
                 }
             }
         }

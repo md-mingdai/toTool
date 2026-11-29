@@ -12,7 +12,7 @@ import kotlin.math.max
 import kotlin.system.exitProcess
 
 /**
- * Shizuku UserService：以 shell / root 身份运行，使用 scrcpy 同款
+ * Shizuku UserService：以 shell / root 身份运行，使用系统
  * REMOTE_SUBMIX 音频源捕获系统播放，PCM 通过 AIDL 回调给主进程。
  * 普通应用进程没有 CAPTURE_AUDIO_OUTPUT，只有这里才拿得到该音源。
  */
@@ -113,7 +113,7 @@ class RemoteSubmixService : IRemoteSubmixService.Stub {
 
 /**
  * UserService 不是正常应用进程，没有包名/attribution；AudioRecord 在 Android 12+
- * 会做权限归属检查。这里伪装成 com.android.shell，和 scrcpy 的 FakeContext 同理。
+ * 会做权限归属检查。这里伪装成 com.android.shell 的系统 shell 上下文。
  */
 private class ShellAudioContext(base: Context) : ContextWrapper(base) {
     override fun getPackageName(): String = "com.android.shell"

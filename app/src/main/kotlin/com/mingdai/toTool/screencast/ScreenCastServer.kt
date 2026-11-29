@@ -35,6 +35,14 @@ internal class ScreenCastServer {
                             call.response.header("Cache-Control", "no-store")
                             call.respondText(PAGE, ContentType.Text.Html)
                         }
+                        get("/status") {
+                            call.response.header("Cache-Control", "no-store")
+                            val state = ScreenCastController.state.value
+                            call.respondText(
+                                """{"running":${state.running},"advanced":${state.advanced},"audio":${state.audio}}""",
+                                ContentType.Application.Json,
+                            )
+                        }
                         get("/stream") {
                             call.response.header("Cache-Control", "no-store")
                             call.respondOutputStream(
@@ -116,56 +124,118 @@ internal class ScreenCastServer {
             <body>
             <div id="stage"><img id="screen" alt="手机屏幕" src="/stream"></div>
             <div id="hint">正在等待手机画面…</div>
-            <div id="bar"><span>toTool 投屏</span><button id="audio">开启音频</button></div>
+            <div id="bar"><span>toTool 投屏</span><button id="audio" style="display:none">激活音频</button></div>
             <script>
             (function(){
               var img=document.getElementById('screen');
               var hint=document.getElementById('hint');
               var button=document.getElementById('audio');
-              var ctx=null, ws=null, nextTime=0;
+              var ctx=null, ws=null, nextTime=0, audioActive=false;
+              var scheduled=[];
+              var MAX_LATENCY=0.18;
               img.addEventListener('load', function(){ hint.style.display='none'; });
               img.addEventListener('error', function(){
                 hint.style.display='flex';
                 setTimeout(function(){ img.src='/stream?t='+Date.now(); }, 1200);
               });
-              button.addEventListener('click', async function(){
-                if (ws) {
-                  try { ws.close(); } catch(e) {}
-                  ws=null;
-                  button.textContent='开启音频';
+              function ensureContext(){
+                if (ctx) return ctx;
+                try {
+                  ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+                } catch(e) {
+                  ctx=new (window.AudioContext||window.webkitAudioContext)();
+                }
+                ctx.onstatechange=function(){
+                  if (ctx.state!=='running') {
+                    audioActive=false;
+                    if (ws) button.style.display='';
+                  }
+                };
+                return ctx;
+              }
+              function resetSchedule(now){
+                for (var i=0;i<scheduled.length;i++) {
+                  try { scheduled[i].stop(); } catch(e) {}
+                }
+                scheduled=[];
+                nextTime=now+0.03;
+              }
+              function playPcm(data){
+                if (!ctx || ctx.state!=='running') {
+                  if (ws) button.style.display='';
                   return;
                 }
-                try {
-                  ctx = new (window.AudioContext||window.webkitAudioContext)();
-                  await ctx.resume();
-                  ws = new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/audio');
-                  ws.binaryType='arraybuffer';
-                  var audioContext=ctx, socket=ws;
-                  socket.onmessage=function(event){
-                    if (!audioContext || socket !== ws) return;
-                    var pcm=new Int16Array(event.data);
-                    var frames=pcm.length>>1;
-                    var buffer=audioContext.createBuffer(2,frames,48000);
-                    var left=buffer.getChannelData(0);
-                    var right=buffer.getChannelData(1);
-                    for (var i=0;i<frames;i++) {
-                      left[i]=pcm[i*2]/32768;
-                      right[i]=pcm[i*2+1]/32768;
-                    }
-                    var source=audioContext.createBufferSource();
-                    source.buffer=buffer;
-                    source.connect(audioContext.destination);
-                    var now=audioContext.currentTime;
-                    if (nextTime<now) nextTime=now+0.05;
-                    source.start(nextTime);
-                    nextTime+=buffer.duration;
-                  };
-                  socket.onclose=function(){ if (socket===ws) { ws=null; button.textContent='开启音频'; } };
-                  button.textContent='关闭音频';
-                } catch(e) {
-                  button.textContent='音频不可用';
+                var pcm=new Int16Array(data);
+                var frames=pcm.length>>1;
+                if (frames<=0) return;
+                var buffer=ctx.createBuffer(2,frames,48000);
+                var left=buffer.getChannelData(0);
+                var right=buffer.getChannelData(1);
+                for (var i=0;i<frames;i++) {
+                  left[i]=pcm[i*2]/32768;
+                  right[i]=pcm[i*2+1]/32768;
                 }
+                var now=ctx.currentTime;
+                if (nextTime<now-0.02 || nextTime>now+MAX_LATENCY) resetSchedule(now);
+                var source=ctx.createBufferSource();
+                source.buffer=buffer;
+                source.connect(ctx.destination);
+                source.start(nextTime);
+                scheduled.push(source);
+                source.onended=function(){
+                  var index=scheduled.indexOf(source);
+                  if (index>=0) scheduled.splice(index,1);
+                };
+                nextTime+=buffer.duration;
+                audioActive=true;
+                button.style.display='none';
+              }
+              function connectAudio(){
+                if (ws) return;
+                var context=ensureContext();
+                var socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/audio');
+                socket.binaryType='arraybuffer';
+                ws=socket;
+                socket.onmessage=function(event){
+                  if (socket===ws) playPcm(event.data);
+                };
+                socket.onclose=function(){
+                  if (socket===ws) ws=null;
+                  audioActive=false;
+                };
+                socket.onerror=function(){
+                  if (socket===ws) {
+                    audioActive=false;
+                    button.style.display='';
+                  }
+                };
+                context.resume().catch(function(){});
+                if (context.state!=='running') button.style.display='';
+              }
+              function checkStatus(){
+                fetch('/status',{cache:'no-store'}).then(function(r){return r.json();}).then(function(s){
+                  if (!s.audio) {
+                    button.style.display='none';
+                    if (ws) {
+                      try { ws.close(); } catch(e) {}
+                      ws=null;
+                    }
+                    return;
+                  }
+                  if (!ws) connectAudio();
+                }).catch(function(){});
+              }
+              button.addEventListener('click', function(){
+                var context=ensureContext();
+                context.resume().catch(function(){});
+                if (!ws) connectAudio();
+                button.style.display='none';
+                setTimeout(function(){
+                  if (context.state!=='running') button.style.display='';
+                }, 250);
               });
+              checkStatus();
+              setInterval(checkStatus, 2000);
             })();
             </script>
             </body>
