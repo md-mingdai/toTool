@@ -37,9 +37,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.mingdai.toTool.permission.HighPermissionManager
-import com.mingdai.toTool.permission.HighPermissionStatus
 import com.mingdai.toTool.screencast.ScreenCastController
 import com.mingdai.toTool.screencast.ScreenCastService
+import com.mingdai.toTool.shizuku.ShizukuAccess
+import com.mingdai.toTool.shizuku.ShizukuState
 import com.mingdai.toTool.ui.components.HintText
 import com.mingdai.toTool.ui.components.MessageCard
 import com.mingdai.toTool.ui.components.PrimaryButton
@@ -81,11 +82,15 @@ fun ScreenCastTool(padding: PaddingValues) {
         )
     }
     var highPermission by remember { mutableStateOf(HighPermissionManager.status(context)) }
+    var shizukuReady by remember {
+        mutableStateOf(ShizukuAccess.state(context) == ShizukuState.READY)
+    }
     val localIp = remember { castLocalIpv4() }
 
     LaunchedEffect(Unit) {
         while (true) {
             highPermission = HighPermissionManager.status(context)
+            shizukuReady = ShizukuAccess.state(context) == ShizukuState.READY
             delay(1500)
         }
     }
@@ -251,7 +256,8 @@ fun ScreenCastTool(padding: PaddingValues) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("转发系统播放音频", style = MiuixTheme.textStyles.body2)
                         Text(
-                            "使用 AudioPlaybackCapture，部分应用可能禁止捕获",
+                            if (shizukuReady) "Shizuku 就绪：使用 scrcpy 同款 REMOTE_SUBMIX"
+                            else "未检测到 Shizuku：回退到 AudioPlaybackCapture",
                             style = MiuixTheme.textStyles.footnote2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
@@ -266,12 +272,20 @@ fun ScreenCastTool(padding: PaddingValues) {
                     when {
                         Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> "需要 Android 10 或更高版本。"
                         !highPermission.ready -> "需要先在设置中配置 Shizuku 或 Root 高级权限。"
-                        else -> "高级权限：${highPermission.title} · 已就绪"
+                        shizukuReady -> "高级权限：Shizuku · REMOTE_SUBMIX 已就绪"
+                        else -> "高级权限：${highPermission.title} · 使用 AudioPlaybackCapture"
                     },
                     style = MiuixTheme.textStyles.footnote2,
                     color = if (highPermission.ready) MiuixTheme.colorScheme.primary
                     else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
+                if (shizukuReady) {
+                    Text(
+                        "REMOTE_SUBMIX 捕获系统播放时，手机外放可能暂时没有声音。",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
             }
         }
 

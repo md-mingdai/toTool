@@ -46,6 +46,7 @@ class ScreenCastService : Service() {
     private var reader: ImageReader? = null
     private var server: ScreenCastServer? = null
     private var audio: ScreenAudioCapture? = null
+    private var remoteAudio: RemoteSubmixAudioCapture? = null
     private var displayManager: DisplayManager? = null
     private var displayListener: DisplayManager.DisplayListener? = null
     private var lastFrameAt = 0L
@@ -132,14 +133,48 @@ class ScreenCastService : Service() {
         }
         displayManager?.registerDisplayListener(listener, handler)
         if (audioEnabled) {
-            val capture = ScreenAudioCapture(mediaProjection)
-            if (capture.start()) {
-                audio = capture
-                ScreenCastController.update { it.copy(audio = true) }
-            }
+            startBestAudio(mediaProjection)
         }
         updateNotification()
         return START_NOT_STICKY
+    }
+
+    private fun startBestAudio(mediaProjection: MediaProjection) {
+        val remote = RemoteSubmixAudioCapture(
+            context = this,
+            onPcm = { pcm -> ScreenCastController.pushAudio(pcm) },
+            onStarted = {
+                handler.post {
+                    if (!stopping.get()) {
+                        ScreenCastController.update { it.copy(audio = true) }
+                        updateNotification()
+                    }
+                }
+            },
+            onFailed = { message ->
+                handler.post {
+                    if (stopping.get()) return@post
+                    remoteAudio?.stop()
+                    remoteAudio = null
+                    ScreenCastController.update { it.copy(audio = false) }
+                    startPlaybackAudio(mediaProjection)
+                }
+            },
+        )
+        if (remote.start()) {
+            remoteAudio = remote
+        } else {
+            startPlaybackAudio(mediaProjection)
+        }
+    }
+
+    private fun startPlaybackAudio(mediaProjection: MediaProjection) {
+        val capture = ScreenAudioCapture(mediaProjection)
+        if (capture.start()) {
+            audio = capture
+            ScreenCastController.update { it.copy(audio = true) }
+            updateNotification()
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -259,6 +294,8 @@ class ScreenCastService : Service() {
         ScreenCastController.publish(ScreenCastState(error = ScreenCastController.state.value.error))
         ScreenCastController.clearFrames()
         ScreenCastController.resetClients()
+        remoteAudio?.stop()
+        remoteAudio = null
         audio?.stop()
         audio = null
         runCatching { display?.release() }
@@ -279,6 +316,8 @@ class ScreenCastService : Service() {
             runCatching { displayManager?.unregisterDisplayListener(listener) }
         }
         displayListener = null
+        remoteAudio?.stop()
+        remoteAudio = null
         audio?.stop()
         audio = null
         runCatching { display?.release() }
