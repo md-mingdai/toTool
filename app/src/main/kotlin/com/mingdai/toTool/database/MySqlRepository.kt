@@ -4,10 +4,10 @@ import java.math.BigDecimal
 import java.sql.Blob
 import java.sql.Clob
 import java.sql.Connection
-import java.sql.DriverManager
 import java.sql.ResultSet
 import java.sql.ResultSetMetaData
 import java.util.Locale
+import org.mariadb.jdbc.MariaDbDataSource
 
 /**
  * 远程 MySQL / MariaDB 会话。只依赖 MariaDB Connector/J，不使用 ORM 或连接池，
@@ -27,7 +27,6 @@ internal class MySqlRepository {
     @Synchronized
     fun connect(profile: MySqlProfile, password: String) {
         disconnect()
-        Class.forName("org.mariadb.jdbc.Driver")
         val host = profile.host.trim().let {
             if (it.contains(':') && !it.startsWith("[")) "[$it]" else it
         }
@@ -37,8 +36,15 @@ internal class MySqlRepository {
             add("allowPublicKeyRetrieval=true")
             add("useSsl=${profile.useSsl}")
         }.joinToString("&")
-        val url = "jdbc:mariadb://$host:${profile.port}/?$options"
-        val opened = DriverManager.getConnection(url, profile.user, password)
+        val jdbcUrl = "jdbc:mariadb://$host:${profile.port}/?$options"
+        // Android 的 java.sql.DriverManager 没有 registerDriver(Driver, DriverAction)，
+        // MariaDB 2.x 的 org.mariadb.jdbc.Driver 静态初始化会因此失败。直接走
+        // DataSource 可以绕过 Driver 类，且仍然使用同一个连接实现。
+        val dataSource = MariaDbDataSource()
+        dataSource.url = jdbcUrl
+        dataSource.user = profile.user
+        dataSource.password = password
+        val opened = dataSource.connection
         try {
             opened.autoCommit = true
             val meta = opened.metaData
