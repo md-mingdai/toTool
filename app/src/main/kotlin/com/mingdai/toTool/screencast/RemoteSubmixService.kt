@@ -17,6 +17,7 @@ import kotlin.system.exitProcess
  * 普通应用进程没有 CAPTURE_AUDIO_OUTPUT，只有这里才拿得到该音源。
  */
 class RemoteSubmixService : IRemoteSubmixService.Stub {
+    private val lock = Any()
     private var serviceContext: Context? = null
     private var record: AudioRecord? = null
     private var thread: Thread? = null
@@ -38,7 +39,7 @@ class RemoteSubmixService : IRemoteSubmixService.Stub {
             AudioFormat.ENCODING_PCM_16BIT,
         )
         if (minBuffer <= 0) {
-            callback?.onError("音频设备不支持 48 kHz 单声道 PCM")
+            callback?.onError("音频设备不支持 48 kHz 立体声 PCM")
             return
         }
         val audioRecord = runCatching {
@@ -52,12 +53,8 @@ class RemoteSubmixService : IRemoteSubmixService.Stub {
                         .build(),
                 )
                 .setBufferSizeInBytes(max(minBuffer, rate * 2))
-            serviceContext?.let { context ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    builder.setContext(ShellAudioContext(context))
-                } else {
-                    builder.setContext(context)
-                }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                serviceContext?.let { builder.setContext(ShellAudioContext(it)) }
             }
             builder.build()
         }.getOrNull()
@@ -66,9 +63,11 @@ class RemoteSubmixService : IRemoteSubmixService.Stub {
             callback?.onError("REMOTE_SUBMIX 初始化失败，可能没有 CAPTURE_AUDIO_OUTPUT 权限")
             return
         }
-        record = audioRecord
-        running = true
-        thread = Thread({
+        synchronized(lock) {
+            record = audioRecord
+            running = true
+        }
+        val worker = Thread({
             if (runCatching { audioRecord.startRecording() }.isFailure) {
                 callback?.onError("REMOTE_SUBMIX 启动录音失败")
                 stopInternal()
@@ -82,14 +81,16 @@ class RemoteSubmixService : IRemoteSubmixService.Stub {
                 if (read > 0) {
                     runCatching { callback?.onPcm(buffer.copyOf(read)) }.onFailure { break }
                 } else if (read < 0) {
+                    if (running) {
+                        callback?.onError("REMOTE_SUBMIX 读取失败：$read")
+                    }
                     break
                 }
             }
             stopInternal()
-        }, "totool-remote-submix").apply {
-            isDaemon = true
-            start()
-        }
+        }, "totool-remote-submix").apply { isDaemon = true }
+        synchronized(lock) { thread = worker }
+        worker.start()
     }
 
     override fun stop() {
@@ -103,11 +104,22 @@ class RemoteSubmixService : IRemoteSubmixService.Stub {
 
     private fun stopInternal() {
         running = false
-        thread?.interrupt()
-        thread = null
-        runCatching { record?.stop() }
-        runCatching { record?.release() }
-        record = null
+        val current: Thread?
+        val recorder: AudioRecord?
+        synchronized(lock) {
+            current = thread
+            thread = null
+            recorder = record
+            record = null
+        }
+        current?.interrupt()
+        // 先 stop() 解除 read() 阻塞，再等采集线程退出，最后 release，
+        // 避免 Binder 线程和采集线程同时碰 AudioRecord。
+        runCatching { recorder?.stop() }
+        if (current != null && current !== Thread.currentThread()) {
+            runCatching { current.join(300) }
+        }
+        runCatching { recorder?.release() }
     }
 }
 

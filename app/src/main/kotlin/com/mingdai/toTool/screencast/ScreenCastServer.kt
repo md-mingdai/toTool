@@ -132,7 +132,8 @@ internal class ScreenCastServer {
               var button=document.getElementById('audio');
               var ctx=null, ws=null, nextTime=0, audioActive=false;
               var scheduled=[];
-              var MAX_LATENCY=0.18;
+              var TARGET_LATENCY=0.03;
+              var MAX_LATENCY=0.10;
               img.addEventListener('load', function(){ hint.style.display='none'; });
               img.addEventListener('error', function(){
                 hint.style.display='flex';
@@ -149,16 +150,27 @@ internal class ScreenCastServer {
                   if (ctx.state!=='running') {
                     audioActive=false;
                     if (ws) button.style.display='';
+                  } else if (audioActive) {
+                    button.style.display='none';
                   }
                 };
                 return ctx;
               }
-              function resetSchedule(now){
+              function trimFuture(now){
+                var kept=[];
+                var latest=now+TARGET_LATENCY;
                 for (var i=0;i<scheduled.length;i++) {
-                  try { scheduled[i].stop(); } catch(e) {}
+                  var item=scheduled[i];
+                  if (item.end<=now) continue;
+                  if (item.start>now+0.005) {
+                    try { item.node.stop(); } catch(e) {}
+                    continue;
+                  }
+                  kept.push(item);
+                  if (item.end>latest) latest=item.end;
                 }
-                scheduled=[];
-                nextTime=now+0.03;
+                scheduled=kept;
+                nextTime=Math.max(now+TARGET_LATENCY,latest);
               }
               function playPcm(data){
                 if (!ctx || ctx.state!=='running') {
@@ -176,14 +188,19 @@ internal class ScreenCastServer {
                   right[i]=pcm[i*2+1]/32768;
                 }
                 var now=ctx.currentTime;
-                if (nextTime<now-0.02 || nextTime>now+MAX_LATENCY) resetSchedule(now);
+                if (nextTime<now-0.02) {
+                  nextTime=now+TARGET_LATENCY;
+                } else if (nextTime>now+MAX_LATENCY) {
+                  trimFuture(now);
+                }
                 var source=ctx.createBufferSource();
                 source.buffer=buffer;
                 source.connect(ctx.destination);
                 source.start(nextTime);
-                scheduled.push(source);
+                var item={node:source,start:nextTime,end:nextTime+buffer.duration};
+                scheduled.push(item);
                 source.onended=function(){
-                  var index=scheduled.indexOf(source);
+                  var index=scheduled.indexOf(item);
                   if (index>=0) scheduled.splice(index,1);
                 };
                 nextTime+=buffer.duration;
@@ -209,8 +226,16 @@ internal class ScreenCastServer {
                     button.style.display='';
                   }
                 };
-                context.resume().catch(function(){});
-                if (context.state!=='running') button.style.display='';
+                var resumeTimer=setTimeout(function(){
+                  if (context.state!=='running') button.style.display='';
+                },300);
+                context.resume().then(function(){
+                  clearTimeout(resumeTimer);
+                  if (context.state!=='running') button.style.display='';
+                }).catch(function(){
+                  clearTimeout(resumeTimer);
+                  button.style.display='';
+                });
               }
               function checkStatus(){
                 fetch('/status',{cache:'no-store'}).then(function(r){return r.json();}).then(function(s){
@@ -229,7 +254,6 @@ internal class ScreenCastServer {
                 var context=ensureContext();
                 context.resume().catch(function(){});
                 if (!ws) connectAudio();
-                button.style.display='none';
                 setTimeout(function(){
                   if (context.state!=='running') button.style.display='';
                 }, 250);

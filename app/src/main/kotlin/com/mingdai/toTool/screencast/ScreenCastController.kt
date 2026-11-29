@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 data class ScreenCastState(
     val running: Boolean = false,
@@ -50,7 +51,7 @@ object ScreenCastController {
     }
 
     internal fun update(transform: (ScreenCastState) -> ScreenCastState) {
-        _state.value = transform(_state.value)
+        _state.update(transform)
     }
 
     internal fun pushFrame(jpeg: ByteArray) {

@@ -78,7 +78,9 @@ class ScreenCastService : Service() {
             return START_NOT_STICKY
         }
         if (projection != null) {
-            stopEverything()
+            // 已经在投屏：重复 START 只忽略，不能走 stopSelf 的拆除路径，
+            // 否则刚重建的会话会被 onDestroy 立刻拆掉。
+            return START_NOT_STICKY
         }
         stopping.set(false)
         val manager = getSystemService(MediaProjectionManager::class.java)
@@ -188,7 +190,15 @@ class ScreenCastService : Service() {
     }
 
     private fun startPlaybackAudio(mediaProjection: MediaProjection, previousError: String? = null) {
-        val capture = ScreenAudioCapture(mediaProjection)
+        val capture = ScreenAudioCapture(mediaProjection) { message ->
+            ScreenCastController.update {
+                it.copy(
+                    audio = false,
+                    audioBackend = "不可用",
+                    audioError = message,
+                )
+            }
+        }
         if (capture.start()) {
             audio = capture
             ScreenCastController.update {
@@ -224,12 +234,7 @@ class ScreenCastService : Service() {
     private fun startCapture(mediaProjection: MediaProjection): Boolean {
         val (width, height) = captureSize()
         if (width <= 0 || height <= 0) return false
-        val imageReader = runCatching {
-            ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-        }.getOrNull() ?: return false
-        imageReader.setOnImageAvailableListener({ source ->
-            handleImage(source)
-        }, handler)
+        val imageReader = createReader(width, height) ?: return false
         val density = resources.displayMetrics.densityDpi
         val virtualDisplay = runCatching {
             mediaProjection.createVirtualDisplay(
@@ -253,16 +258,51 @@ class ScreenCastService : Service() {
         return true
     }
 
+    private fun createReader(width: Int, height: Int): ImageReader? {
+        val imageReader = runCatching {
+            ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        }.getOrNull() ?: return null
+        imageReader.setOnImageAvailableListener({ source ->
+            handleImage(source)
+        }, handler)
+        return imageReader
+    }
+
     private fun restartCapture() {
         val mediaProjection = projection ?: return
         val (width, height) = captureSize()
+        if (width <= 0 || height <= 0) return
         val current = ScreenCastController.state.value
-        if (display != null && width == current.width && height == current.height) return
-        runCatching { display?.release() }
-        runCatching { reader?.close() }
-        display = null
-        reader = null
-        startCapture(mediaProjection)
+        if (display == null) {
+            startCapture(mediaProjection)
+            return
+        }
+        if (width == current.width && height == current.height) return
+
+        // Android 14+ 不允许对同一个 MediaProjection 第二次 createVirtualDisplay，
+        // 旋转时只能 resize + setSurface，不能重建 VirtualDisplay。
+        val newReader = createReader(width, height) ?: run {
+            ScreenCastController.update { it.copy(error = "无法创建新的画面缓冲区。") }
+            return
+        }
+        val targetDisplay = display ?: run {
+            newReader.close()
+            return
+        }
+        val oldReader = reader
+        try {
+            targetDisplay.resize(width, height, resources.displayMetrics.densityDpi)
+            targetDisplay.setSurface(newReader.surface)
+            reader = newReader
+            ScreenCastController.update { it.copy(width = width, height = height, error = null) }
+            runCatching { oldReader?.setOnImageAvailableListener(null, null) }
+            runCatching { oldReader?.close() }
+        } catch (e: Exception) {
+            runCatching { newReader.close() }
+            ScreenCastController.update {
+                it.copy(error = "无法调整投屏尺寸：${e.message ?: e.javaClass.simpleName}")
+            }
+        }
     }
 
     private fun handleImage(source: ImageReader) {
@@ -348,7 +388,7 @@ class ScreenCastService : Service() {
     }
 
     override fun onDestroy() {
-        stopping.set(false)
+        stopping.set(true)
         displayListener?.let { listener ->
             runCatching { displayManager?.unregisterDisplayListener(listener) }
         }
@@ -358,8 +398,12 @@ class ScreenCastService : Service() {
         audio?.stop()
         audio = null
         runCatching { display?.release() }
+        display = null
         runCatching { reader?.close() }
+        reader = null
         server?.stop()
+        server = null
+        runCatching { projection?.stop() }
         projection = null
         val error = ScreenCastController.state.value.error
         ScreenCastController.publish(ScreenCastState(error = error))

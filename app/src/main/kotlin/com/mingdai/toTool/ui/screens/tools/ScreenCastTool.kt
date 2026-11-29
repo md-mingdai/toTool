@@ -51,7 +51,9 @@ import com.mingdai.toTool.ui.components.ToolBody
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.Collections
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -79,6 +81,7 @@ fun ScreenCastTool(padding: PaddingValues) {
     }
     var strategy by rememberSaveable { mutableStateOf(CastStrategy.BASIC) }
     val advanced = strategy == CastStrategy.ADVANCED
+    var starting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var pendingStart by remember { mutableStateOf(false) }
     var recordGranted by remember {
@@ -91,13 +94,47 @@ fun ScreenCastTool(padding: PaddingValues) {
     var shizukuReady by remember {
         mutableStateOf(ShizukuAccess.state(context) == ShizukuState.READY)
     }
+    var notificationGranted by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
     val localIp = remember { castLocalIpv4() }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> notificationGranted = granted }
+
     LaunchedEffect(Unit) {
+        if (!notificationGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         while (true) {
-            highPermission = HighPermissionManager.status(context)
-            shizukuReady = ShizukuAccess.state(context) == ShizukuState.READY
+            val snapshot = withContext(Dispatchers.IO) {
+                HighPermissionManager.status(context) to
+                    (ShizukuAccess.state(context) == ShizukuState.READY)
+            }
+            highPermission = snapshot.first
+            shizukuReady = snapshot.second
             delay(1500)
+        }
+    }
+
+    LaunchedEffect(state.running, state.advanced) {
+        if (state.running) {
+            strategy = if (state.advanced) CastStrategy.ADVANCED else CastStrategy.BASIC
+        }
+    }
+
+    LaunchedEffect(state.running, state.error) {
+        if (state.running || state.error != null) starting = false
+    }
+    LaunchedEffect(starting) {
+        if (starting) {
+            delay(12_000)
+            if (!state.running) starting = false
         }
     }
 
@@ -107,6 +144,7 @@ fun ScreenCastTool(padding: PaddingValues) {
         recordGranted = granted
         if (!granted) {
             pendingStart = false
+            starting = false
             error = "未授予录音权限，无法启动高级捕获；可以切换到基础模式只投画面。"
         }
     }
@@ -116,6 +154,7 @@ fun ScreenCastTool(padding: PaddingValues) {
     ) { result ->
         val data = result.data
         if (result.resultCode != Activity.RESULT_OK || data == null) {
+            starting = false
             error = "没有获得屏幕录制授权。"
             return@rememberLauncherForActivityResult
         }
@@ -125,7 +164,10 @@ fun ScreenCastTool(padding: PaddingValues) {
             .putExtra(ScreenCastController.EXTRA_RESULT_DATA, data)
             .putExtra(ScreenCastController.EXTRA_AUDIO, advanced)
         runCatching { ContextCompat.startForegroundService(context, intent) }
-            .onFailure { error = "无法启动投屏服务：${it.message ?: it.javaClass.simpleName}" }
+            .onFailure {
+                starting = false
+                error = "无法启动投屏服务：${it.message ?: it.javaClass.simpleName}"
+            }
             .onSuccess { error = null }
     }
 
@@ -139,6 +181,7 @@ fun ScreenCastTool(padding: PaddingValues) {
     }
 
     fun startCast() {
+        if (state.running || starting) return
         val manager = projectionManager
         if (manager == null) {
             error = "当前系统不支持 MediaProjection。"
@@ -154,12 +197,14 @@ fun ScreenCastTool(padding: PaddingValues) {
                 return
             }
             if (!recordGranted) {
+                starting = true
                 pendingStart = true
                 audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 return
             }
         }
         error = null
+        starting = true
         projectionLauncher.launch(manager.createScreenCaptureIntent())
     }
 
@@ -346,10 +391,17 @@ fun ScreenCastTool(padding: PaddingValues) {
                 }
             },
             modifier = Modifier.fillMaxWidth(),
+            enabled = state.running || !starting,
         ) {
             Icon(Icons.Filled.Cast, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(6.dp))
-            Text(if (state.running) "停止投屏" else "开始投屏")
+            Text(
+                when {
+                    state.running -> "停止投屏"
+                    starting -> "正在启动…"
+                    else -> "开始投屏"
+                },
+            )
         }
         HintText(
             "端口从 1027 开始，占用时自动向上扫描到 1127。网页没有身份校验，" +

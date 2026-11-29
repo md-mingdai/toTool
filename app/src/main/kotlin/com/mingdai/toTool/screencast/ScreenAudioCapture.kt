@@ -11,16 +11,19 @@ import kotlin.math.max
 
 /**
  * 通过 AudioPlaybackCapture 捕获媒体播放（Android 10+）。不需要 root/Shizuku，
- * 但应用可以选择退出捕获；工具页仍按需求只在配置高级权限后开放此开关。
- * PCM 为 48 kHz / 单声道 / 16 bit，直接通过 WebSocket 发给浏览器。
+ * 但应用可以选择退出捕获。PCM 为 48 kHz / 立体声 / 16 bit，通过 WebSocket 发给浏览器。
  */
-internal class ScreenAudioCapture(private val projection: MediaProjection) {
+internal class ScreenAudioCapture(
+    private val projection: MediaProjection,
+    private val onError: (String) -> Unit = {},
+) {
     companion object {
         const val SAMPLE_RATE = 48_000
         const val CHANNEL_MASK = AudioFormat.CHANNEL_IN_STEREO
         const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
     }
 
+    private val lock = Any()
     private val running = AtomicBoolean(false)
     private var record: AudioRecord? = null
     private var thread: Thread? = null
@@ -64,15 +67,18 @@ internal class ScreenAudioCapture(private val projection: MediaProjection) {
             error = "AudioPlaybackCapture 初始化失败（可能没有录音权限）"
             return false
         }
-        record = audioRecord
-        running.set(true)
-        thread = Thread({
+        // 同步启动录音，避免先向界面报告“音频已开启”而实际启动失败。
+        if (runCatching { audioRecord.startRecording() }.isFailure) {
+            runCatching { audioRecord.release() }
+            error = "AudioPlaybackCapture 启动录音失败"
+            return false
+        }
+        synchronized(lock) {
+            record = audioRecord
+            running.set(true)
+        }
+        val worker = Thread({
             val buffer = ByteArray(4096)
-            if (runCatching { audioRecord.startRecording() }.isFailure) {
-                error = "AudioPlaybackCapture 启动录音失败"
-                stop()
-                return@Thread
-            }
             while (running.get() && !Thread.currentThread().isInterrupted) {
                 val read = runCatching {
                     audioRecord.read(buffer, 0, buffer.size)
@@ -80,24 +86,41 @@ internal class ScreenAudioCapture(private val projection: MediaProjection) {
                 if (read > 0) {
                     ScreenCastController.pushAudio(buffer.copyOf(read))
                 } else if (read < 0) {
-                    error = "AudioPlaybackCapture 读取失败"
+                    if (running.get()) {
+                        val message = "AudioPlaybackCapture 读取失败：$read"
+                        error = message
+                        onError(message)
+                    }
                     break
                 }
             }
-            runCatching { audioRecord.stop() }
-        }, "totool-cast-audio").apply {
-            isDaemon = true
-            start()
-        }
+            stopInternal()
+        }, "totool-cast-audio").apply { isDaemon = true }
+        synchronized(lock) { thread = worker }
+        worker.start()
         return true
     }
 
     fun stop() {
+        stopInternal()
+    }
+
+    private fun stopInternal() {
         running.set(false)
-        thread?.interrupt()
-        thread = null
-        runCatching { record?.stop() }
-        runCatching { record?.release() }
-        record = null
+        val current: Thread?
+        val recorder: AudioRecord?
+        synchronized(lock) {
+            current = thread
+            thread = null
+            recorder = record
+            record = null
+        }
+        current?.interrupt()
+        // stop() 解除 read() 阻塞，等采集线程退出后再 release，避免和 read() 并发。
+        runCatching { recorder?.stop() }
+        if (current != null && current !== Thread.currentThread()) {
+            runCatching { current.join(300) }
+        }
+        runCatching { recorder?.release() }
     }
 }
