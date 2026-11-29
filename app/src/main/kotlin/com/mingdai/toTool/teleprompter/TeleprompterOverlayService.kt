@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -59,6 +60,8 @@ class TeleprompterOverlayService : Service() {
     private var speed = 3
     private var fontSp = 22
     private val handler = Handler(Looper.getMainLooper())
+    private var scrollAccumulator = 0f
+    private var lastScrollAt = 0L
 
     private val scrollRunnable = object : Runnable {
         override fun run() {
@@ -71,7 +74,16 @@ class TeleprompterOverlayService : Service() {
                 updatePlayButton()
                 return
             }
-            scroller.scrollBy(0, scrollStepPx())
+            val now = SystemClock.uptimeMillis()
+            val deltaMs = if (lastScrollAt == 0L) 16L else (now - lastScrollAt).coerceIn(1L, 100L)
+            lastScrollAt = now
+            // speed 1..20 对应约 3..60 dp/秒，最慢档足够慢。
+            scrollAccumulator += speed * 3f * resources.displayMetrics.density * deltaMs / 1000f
+            val step = scrollAccumulator.toInt()
+            if (step > 0) {
+                scrollAccumulator -= step
+                scroller.scrollBy(0, step)
+            }
             handler.postDelayed(this, 16L)
         }
     }
@@ -309,11 +321,10 @@ class TeleprompterOverlayService : Service() {
         }
     }
 
-    private fun scrollStepPx(): Int =
-        (speed * resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
-
     private fun startScrollLoop() {
         handler.removeCallbacks(scrollRunnable)
+        scrollAccumulator = 0f
+        lastScrollAt = 0L
         handler.post(scrollRunnable)
     }
 

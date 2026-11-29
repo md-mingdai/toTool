@@ -619,20 +619,31 @@ private fun TeleprompterPlayer(
     val scope = rememberCoroutineScope()
     LaunchedEffect(playing, speed) {
         if (!playing) return@LaunchedEffect
-        val step = (speed * 1.6f * density.density).coerceAtLeast(1f)
+        // speed 1..10 对应约 4..40 dp/秒，最慢档也保持可读的缓慢滚动。
+        val pixelsPerSecond = speed * 4f * density.density
+        var lastNanos = System.nanoTime()
+        var accumulator = 0f
         while (true) {
             delay(16L)
+            val nowNanos = System.nanoTime()
+            val deltaSeconds = ((nowNanos - lastNanos) / 1_000_000_000.0).toFloat()
+            lastNanos = nowNanos
+            accumulator += pixelsPerSecond * deltaSeconds
             val max = scrollState.maxValue
             if (max > 0 && scrollState.value >= max) {
                 onPlaying(false)
                 break
             }
-            val target = if (max > 0) {
-                (scrollState.value + step.toInt()).coerceAtMost(max)
-            } else {
-                scrollState.value + step.toInt()
+            val whole = accumulator.toInt()
+            if (whole > 0) {
+                accumulator -= whole
+                val target = if (max > 0) {
+                    (scrollState.value + whole).coerceAtMost(max)
+                } else {
+                    scrollState.value + whole
+                }
+                scrollState.scrollTo(target)
             }
-            scrollState.scrollTo(target)
         }
     }
 
