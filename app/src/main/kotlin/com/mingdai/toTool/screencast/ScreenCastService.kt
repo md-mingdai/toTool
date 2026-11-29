@@ -145,7 +145,7 @@ class ScreenCastService : Service() {
         }
         val remote = RemoteSubmixAudioCapture(
             context = this,
-            onPcm = { pcm -> ScreenCastController.pushAudio(pcm) },
+            onPcmData = { pcm -> ScreenCastController.pushAudio(pcm) },
             onStarted = {
                 handler.post {
                     if (!stopping.get()) {

@@ -18,7 +18,7 @@ import rikka.shizuku.Shizuku
  */
 internal class RemoteSubmixAudioCapture(
     private val context: Context,
-    private val onPcm: (ByteArray) -> Unit,
+    private val onPcmData: (ByteArray) -> Unit,
     private val onStarted: () -> Unit,
     private val onFailed: (String) -> Unit,
 ) {
@@ -31,7 +31,7 @@ internal class RemoteSubmixAudioCapture(
 
     private val callback = object : IRemoteSubmixCallback.Stub() {
         override fun onPcm(data: ByteArray?) {
-            if (!stopped.get() && data != null) onPcm(data)
+            if (!stopped.get() && data != null) onPcmData(data)
         }
 
         override fun onError(message: String?) {
