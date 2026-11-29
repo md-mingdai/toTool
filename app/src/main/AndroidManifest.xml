@@ -61,6 +61,7 @@
         android:theme="@style/Theme.ToolyBox"
         android:enableOnBackInvokedCallback="true"
         android:requestLegacyExternalStorage="true"
+        android:usesCleartextTraffic="true"
         android:manageSpaceActivity=".storage.ManageSpaceActivity"
         tools:targetApi="36">
 
