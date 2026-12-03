@@ -164,6 +164,209 @@ private val RawTableCommentRegex = Regex("(?s)<!--.*?-->")
 private val RawTableAllowedTagRegex = Regex("(?i)<(/?)\\s*($ALLOWED_TABLE_TAGS)\\b[^>]*>")
 private val RawTableUnknownTagRegex = Regex("(?is)<(?!/?(?:$ALLOWED_TABLE_TAGS)\\b)[^>]*>")
 
+/** 原始 HTML 的占位符；恢复时替换回经过白名单清理的标签。 */
+private const val HTML_TOKEN_PREFIX = "@@TTHTML"
+private val HtmlTokenRegex = Regex("(?s)<p>\\s*@@TTHTML(\\d+)@@\\s*</p>|@@TTHTML(\\d+)@@")
+
+private val SAFE_HTML_TAGS = setOf(
+    "a", "abbr", "b", "bdi", "bdo", "blockquote", "br", "caption", "cite", "code", "col",
+    "colgroup", "dd", "del", "details", "dfn", "div", "dl", "dt", "em", "figcaption", "figure",
+    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "ins", "kbd", "li", "mark", "ol",
+    "p", "picture", "pre", "q", "rp", "rt", "ruby", "s", "samp", "section", "small", "source",
+    "span", "strong", "sub", "summary", "sup", "table", "tbody", "td", "tfoot", "th", "thead",
+    "time", "tr", "u", "ul", "var", "wbr", "audio", "video", "center", "font", "strike", "tt",
+    "big", "article", "aside", "header", "footer", "main", "nav", "address", "hr",
+)
+
+private val SAFE_HTML_ATTRIBUTES = setOf(
+    "href", "src", "alt", "title", "width", "height", "colspan", "rowspan", "align", "start",
+    "reversed", "type", "datetime", "lang", "dir", "loading", "controls", "loop", "muted",
+    "poster", "preload", "open", "cite", "value",
+)
+
+/** 这些标签整段丢弃（含内容）。 */
+private val DANGEROUS_HTML_BLOCKS = setOf(
+    "script", "style", "iframe", "object", "embed", "form", "noscript", "template",
+    "svg", "math", "head", "body", "html", "frameset", "applet",
+)
+
+private val HtmlTagRegex = Regex("""<\s*/?\s*([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>""")
+private val HtmlAttributeRegex = Regex(
+    """([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>`]+)))?""",
+)
+/**
+ * 把原始 HTML 换成占位符，渲染后再按白名单还原。
+ *
+ * commonmark 的 `escapeHtml(true)` 会把所有 HTML 当普通文本转义，导致 `<details>`、
+ * `<img>`、`<kbd>` 这类常用写法都不显示。这里只放行安全的标签和属性：
+ * 脚本、样式、iframe、表单控件一律丢弃，事件属性和 javascript: 链接也会被去掉。
+ */
+private fun protectRawHtml(markdown: String): Pair<String, List<String>> {
+    if ('<' !in markdown) return markdown to emptyList()
+    val blocks = mutableListOf<String>()
+    val out = StringBuilder(markdown.length)
+    var i = 0
+    var inFence = false
+    var fenceMarker = ""
+    val failedTickLengths = HashSet<Int>()
+    while (i < markdown.length) {
+        if (i == 0 || markdown[i - 1] == '\n') {
+            val lineEnd = markdown.indexOf('\n', i).let { if (it < 0) markdown.length else it }
+            val line = markdown.substring(i, lineEnd)
+            val trimmed = line.trimStart()
+            val marker = when {
+                trimmed.startsWith("```") -> "```"
+                trimmed.startsWith("~~~") -> "~~~"
+                else -> null
+            }
+            if (inFence) {
+                out.append(line)
+                if (lineEnd < markdown.length) out.append('\n')
+                if (marker == fenceMarker) inFence = false
+                i = if (lineEnd < markdown.length) lineEnd + 1 else markdown.length
+                continue
+            }
+            if (marker != null) {
+                inFence = true
+                fenceMarker = marker
+                out.append(line)
+                if (lineEnd < markdown.length) out.append('\n')
+                i = if (lineEnd < markdown.length) lineEnd + 1 else markdown.length
+                continue
+            }
+            // 缩进 4 格的代码块里也不解析 HTML
+            if (line.startsWith("    ") || line.startsWith("\t")) {
+                out.append(line)
+                if (lineEnd < markdown.length) out.append('\n')
+                i = if (lineEnd < markdown.length) lineEnd + 1 else markdown.length
+                continue
+            }
+        }
+        val ch = markdown[i]
+        if (ch == '`') {
+            var runEnd = i
+            while (runEnd < markdown.length && markdown[runEnd] == '`') runEnd++
+            val tickLength = runEnd - i
+            if (tickLength in failedTickLengths) {
+                out.append(markdown, i, runEnd)
+                i = runEnd
+                continue
+            }
+            val close = findClosingBacktickRun(markdown, runEnd, tickLength)
+            if (close >= 0) {
+                out.append(markdown, i, close)
+                i = close
+            } else {
+                failedTickLengths += tickLength
+                out.append(markdown, i, runEnd)
+                i = runEnd
+            }
+            continue
+        }
+        if (ch != '<') {
+            out.append(ch)
+            i++
+            continue
+        }
+        if (markdown.startsWith("<!--", i)) {
+            val end = markdown.indexOf("-->", i + 4)
+            if (end < 0) {
+                out.append(ch)
+                i++
+                continue
+            }
+            i = end + 3
+            continue
+        }
+        val match = HtmlTagRegex.matchAt(markdown, i)
+        if (match == null) {
+            out.append(ch)
+            i++
+            continue
+        }
+        // <https://…> / <a@b.com> 是自动链接，不是标签
+        val inner = match.groupValues[2]
+        if (inner.contains("://") || (inner.contains('@') && !inner.contains(' '))) {
+            out.append(match.value)
+            i += match.value.length
+            continue
+        }
+        val name = match.groupValues[1].lowercase()
+        if (name in DANGEROUS_HTML_BLOCKS) {
+            // <script>…</script> 这类整段丢掉，连内容也不显示
+            val closeIndex = markdown.indexOf("</$name", i + match.value.length, ignoreCase = true)
+            if (closeIndex >= 0) {
+                val closeEnd = markdown.indexOf('>', closeIndex).let { if (it < 0) markdown.length else it + 1 }
+                i = closeEnd
+            } else {
+                i += match.value.length
+            }
+            continue
+        }
+        blocks += sanitizeHtmlTag(match.value)
+        out.append(HTML_TOKEN_PREFIX).append(blocks.lastIndex).append("@@")
+        i += match.value.length
+    }
+    return out.toString() to blocks
+}
+
+/** 清理单个标签：不在白名单的标签整段丢弃，属性只保留安全项。 */
+private fun sanitizeHtmlTag(raw: String): String {
+    val match = HtmlTagRegex.matchAt(raw, 0) ?: return ""
+    val name = match.groupValues[1].lowercase()
+    if (name !in SAFE_HTML_TAGS) return ""
+    val body = match.groupValues[2]
+    val closing = raw.trimStart().startsWith("</")
+    val selfClosing = body.trimEnd().endsWith("/") || name in setOf("br", "hr", "img", "source", "wbr", "col")
+    if (closing) return "</$name>"
+    val attributes = StringBuilder()
+    HtmlAttributeRegex.findAll(body).forEach { attr ->
+        val key = attr.groupValues[1].lowercase()
+        if (key !in SAFE_HTML_ATTRIBUTES) return@forEach
+        val value = attr.groupValues[2].ifEmpty { attr.groupValues[3] }.ifEmpty { attr.groupValues[4] }
+        if ((key == "href" || key == "src" || key == "poster" || key == "cite")) {
+            val lowerValue = value.trim().lowercase()
+            if (lowerValue.startsWith("javascript:") || lowerValue.startsWith("vbscript:")) return@forEach
+            if (lowerValue.startsWith("data:") && !lowerValue.startsWith("data:image/")) return@forEach
+        }
+        attributes.append(' ').append(key)
+        if (value.isNotEmpty() || attr.groupValues[2].isNotEmpty() ||
+            attr.groupValues[3].isNotEmpty() || attr.groupValues[4].isNotEmpty()
+        ) {
+            attributes.append("=\"").append(escapeAttribute(value)).append('"')
+        }
+    }
+    return if (selfClosing) "<$name$attributes />" else "<$name$attributes>"
+}
+
+private fun restoreRawHtml(html: String, blocks: List<String>): String {
+    if (blocks.isEmpty()) return html
+    return HtmlTokenRegex.replace(html) { match ->
+        val index = (match.groupValues[1].ifBlank { match.groupValues[2] }).toIntOrNull()
+        val block = index?.let(blocks::getOrNull)
+        if (block == null) {
+            match.value
+        } else if (match.groupValues[1].isNotEmpty() && isBlockLevelTag(block)) {
+            // 块级标签不能放在 <p> 里，否则浏览器会提前闭合段落
+            block
+        } else {
+            match.value.replace("@@TTHTML$index@@", block)
+        }
+    }
+}
+
+private fun isBlockLevelTag(tag: String): Boolean {
+    val match = HtmlTagRegex.matchAt(tag, 0) ?: return false
+    return match.groupValues[1].lowercase() in BLOCK_HTML_TAGS
+}
+
+private val BLOCK_HTML_TAGS = setOf(
+    "div", "p", "blockquote", "section", "article", "aside", "header", "footer", "main", "nav",
+    "figure", "figcaption", "details", "summary", "ul", "ol", "dl", "dt", "dd", "li", "pre",
+    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "table", "thead", "tbody", "tfoot", "tr", "td",
+    "th", "center", "address", "picture", "video", "audio",
+)
+
 /**
  * CommonMark 会把数学公式里的 `_`、`*` 当成强调语法，所以先把公式替换成占位符，
  * 渲染完成后再换回 KaTeX 的 data-tex 节点。扫描时跳过围栏代码和行内代码。
@@ -914,24 +1117,26 @@ private fun isTableDivider(line: String): Boolean {
                 .sanitizeUrls(true)
                 .build()
             val normalized = normalizeBareImageUrls(normalizeTables(markdown))
-            val mathMarkers = normalized.indexOf('$') >= 0 ||
-                normalized.contains("\\(") || normalized.contains("\\[")
-            val mathProtection = if (mathMarkers) {
-                protectMath(normalized)
+            // 原始 HTML 表格先整段保护起来，否则表格标签会被逐标签转成占位符、正文被拆散。
+            val hasRawTable = normalized.contains("<table", ignoreCase = true)
+            val (tablePrepared, tables) = if (hasRawTable) {
+                protectRawTables(normalized)
             } else {
-                MathProtection(normalized, emptyList(), emptyList())
+                normalized to emptyList()
+            }
+            val (htmlPrepared, htmlBlocks) = protectRawHtml(tablePrepared)
+            val mathMarkers = htmlPrepared.indexOf('$') >= 0 ||
+                htmlPrepared.contains("\\(") || htmlPrepared.contains("\\[")
+            val mathProtection = if (mathMarkers) {
+                protectMath(htmlPrepared)
+            } else {
+                MathProtection(htmlPrepared, emptyList(), emptyList())
             }
             val mathPrepared = mathProtection.text
-            val hasRawTable = mathPrepared.contains("<table", ignoreCase = true)
-            val (tablePrepared, tables) = if (hasRawTable) {
-                protectRawTables(mathPrepared)
+            val (prepared, escapes) = if ('\\' in mathPrepared) {
+                protectEscapes(mathPrepared)
             } else {
                 mathPrepared to emptyList()
-            }
-            val (prepared, escapes) = if ('\\' in tablePrepared) {
-                protectEscapes(tablePrepared)
-            } else {
-                tablePrepared to emptyList()
             }
             var rendered = renderer.render(parser.parse(prepared))
             if (tables.isNotEmpty()) {
@@ -944,6 +1149,7 @@ private fun isTableDivider(line: String): Boolean {
             restoreEscapes(rendered, escapes)
             restoreLiterals(rendered, mathProtection.literals)
             restoreMath(rendered, mathProtection.snippets)
+            restoreRawHtml(rendered, htmlBlocks)
         }
     }
 
