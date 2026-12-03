@@ -603,7 +603,8 @@ class FlashDropServer private constructor(
                     .put("scope", app.scope)
                     .put("installedAt", app.installedAt)
                     .put("modifiedAt", app.modifiedAt)
-                    .put("iconUrl", "/api/icon?package=${urlEncode(app.packageName)}"),
+                    .put("iconUrl", "/api/icon?package=${urlEncode(app.packageName)}")
+                    .put("split", app.splitDirs.isNotEmpty()),
             )
         }
         respondJson(call, HttpStatusCode.OK, JSONObject().put("items", items).put("counts", counts))
@@ -998,6 +999,7 @@ class FlashDropServer private constructor(
         val installedAt: String,
         val modifiedAt: Long,
         val sourceDir: String,
+        val splitDirs: List<String> = emptyList(),
     )
 
     @Suppress("DEPRECATION")
@@ -1030,6 +1032,7 @@ class FlashDropServer private constructor(
                     installedAt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(packageInfo.firstInstallTime)),
                     modifiedAt = packageInfo.firstInstallTime,
                     sourceDir = info.sourceDir,
+                    splitDirs = info.splitSourceDirs?.filter { it.isNotBlank() }.orEmpty(),
                 )
             }.getOrNull()
         }.sortedBy { it.name.lowercase(Locale.getDefault()) }
@@ -1197,8 +1200,23 @@ class FlashDropServer private constructor(
                     respondJson(call, HttpStatusCode.NotFound, JSONObject().put("error", "app-not-found"))
                     return
                 }
-                file = File(app.sourceDir)
-                downloadName = "${sanitizeName(app.name)}.apk"
+                if (app.splitDirs.isNotEmpty()) {
+                    // 带拆分包的应用必须把主包和 split 一起打包成 .apks，单个 base.apk 装不上。
+                    val zipped = File.createTempFile("flashdrop-", ".apks", appContext.cacheDir)
+                    archive = zipped
+                    try {
+                        withContext(Dispatchers.IO) { zipAppBundle(app, zipped) }
+                    } catch (error: Exception) {
+                        Log.w(TAG, "zip app bundle failed", error)
+                        respondJson(call, HttpStatusCode.InternalServerError, JSONObject().put("error", "zip-failed"))
+                        return
+                    }
+                    file = zipped
+                    downloadName = "${sanitizeName(app.name)}.apks"
+                } else {
+                    file = File(app.sourceDir)
+                    downloadName = "${sanitizeName(app.name)}.apk"
+                }
             } else {
                 val path = call.request.queryParameters["path"].orEmpty()
                 val resolved = safeFile(path)?.takeIf { it.isFile || it.isDirectory }
@@ -1278,6 +1296,26 @@ class FlashDropServer private constructor(
     }
 
     /** 文件夹下载前先在手机缓存目录打包，网页端拿到的就是一个普通 zip。 */
+    /** 把应用的 base + 拆分包打成一个 bundletool 风格的 .apks（未压缩，直接放 APK）。 */
+    private fun zipAppBundle(app: AppInfo, target: File) {
+        ZipOutputStream(FileOutputStream(target)).use { zip ->
+            zip.setLevel(java.util.zip.Deflater.NO_COMPRESSION)
+            val files = listOf(File(app.sourceDir)) + app.splitDirs.map { File(it) }
+            val used = HashSet<String>()
+            files.forEachIndexed { index, file ->
+                if (!file.isFile) return@forEachIndexed
+                var name = if (index == 0) "base.apk" else file.name
+                if (!used.add(name)) {
+                    name = "${index}_$name"
+                    used.add(name)
+                }
+                zip.putNextEntry(ZipEntry(name))
+                file.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+    }
+
     private fun zipDirectory(source: File, target: File) {
         val base = source.absoluteFile
         val basePath = base.path
