@@ -180,6 +180,7 @@ class Prefs(context: Context) {
         const val KEY_SHORTCUT_RADIUS = "shortcut_corner_radius"
         const val KEY_HAPTICS = "haptics_enabled"
         const val KEY_KEEP_ON = "keep_screen_on"
+        const val KEY_GUIDE_SHOWN = "guide_shown"
         const val KEY_CAT_EXPANDED = "categories_expanded"
         const val NAME = "tooly_prefs"
         const val KEY_FAV = "favorite_ids"
