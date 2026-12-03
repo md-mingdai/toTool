@@ -63,6 +63,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mingdai.toTool.data.IncomingPackage
+import com.mingdai.toTool.installer.CtsInstaller
 import com.mingdai.toTool.ui.components.AppCheckbox
 import com.mingdai.toTool.ui.components.AppDialog
 import com.mingdai.toTool.ui.components.HintText
@@ -170,7 +171,7 @@ private sealed interface InstStage {
 
 /* ───────────────────────── 读取与解析 ───────────────────────── */
 
-private fun instDeviceProfile(context: Context): DeviceProfile {
+internal fun instDeviceProfile(context: Context): DeviceProfile {
     val locales = context.resources.configuration.locales
     val languages = (0 until locales.size())
         .map { locales.get(it).language.lowercase(Locale.ROOT) }
@@ -202,7 +203,7 @@ private fun instDescribe(context: Context, uri: Uri): InstPicked {
     return InstPicked(uri, name ?: uri.lastPathSegment ?: "package", if (size > 0) size else -1L)
 }
 
-private fun instFormatSize(bytes: Long): String = when {
+internal fun instFormatSize(bytes: Long): String = when {
     bytes < 0 -> "未知大小"
     bytes < 1024 -> "$bytes B"
     bytes < 1024L * 1024 -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
@@ -750,13 +751,19 @@ fun SplitInstallerTool(padding: PaddingValues) {
     var askAllowSource by remember { mutableStateOf(false) }
     var sourceUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var deleteAfterInstall by rememberSaveable { mutableStateOf(false) }
+    var ctsPrompted by rememberSaveable { mutableStateOf(false) }
+    var ctsInstalled by remember { mutableStateOf(CtsInstaller.isInstalled(context)) }
+    val ctsNeeded = remember { CtsInstaller.needsCtsApp() }
 
     // 回到前台时刷新“所有文件访问权限”的状态（用户可能刚从系统设置页回来）
     var resumeTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+                ctsInstalled = CtsInstaller.isInstalled(context)
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -987,6 +994,22 @@ fun SplitInstallerTool(padding: PaddingValues) {
     }
 
     ToolBody(padding) {
+        if (ctsNeeded && !ctsInstalled && !ctsPrompted) {
+            CtsCompatibilityCard(
+                onInstall = {
+                    ctsPrompted = true
+                    runCatching { CtsInstaller.install(context) }
+                        .onFailure {
+                            Toast.makeText(
+                                context,
+                                "无法启动 CTS 兼容应用安装：${it.message ?: it.javaClass.simpleName}",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                },
+                onDismiss = { ctsPrompted = true },
+            )
+        }
         when (val s = stage) {
             is InstStage.Idle -> InstIdleContent(onPick = { picker.launch(arrayOf("*/*")) })
 
@@ -1098,6 +1121,43 @@ fun SplitInstallerTool(padding: PaddingValues) {
         },
         onDismiss = { askAllowSource = false },
     )
+}
+
+/** ColorOS 系设备缺少 CTS 兼容应用时的提示卡片。 */
+@Composable
+private fun CtsCompatibilityCard(onInstall: () -> Unit, onDismiss: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = WarnColor,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.size(8.dp))
+                Text("可能需要 CTS 兼容应用", style = MiuixTheme.textStyles.body1)
+            }
+            Text(
+                "部分 OPPO / realme / 一加设备的系统安装器不是原生工作流，安装 APKS / XAPK 等分包应用时可能失败。" +
+                    "安装内置的 CTS 兼容应用后可以恢复原生安装流程。",
+                style = MiuixTheme.textStyles.footnote2,
+                color = colors.onSurfaceVariantSummary,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrimaryButton(onClick = onInstall, modifier = Modifier.weight(1f)) {
+                    Text("安装兼容应用", maxLines = 1)
+                }
+                SecondaryButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    Text("暂不安装", maxLines = 1)
+                }
+            }
+        }
+    }
 }
 
 @Composable

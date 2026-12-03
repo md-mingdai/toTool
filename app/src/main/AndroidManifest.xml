@@ -332,6 +332,15 @@
             android:name=".fakecall.FakeCallAlarmReceiver"
             android:exported="false" />
 
+        <!-- CTS 兼容应用（CtsPermissionApp）的安装结果。 -->
+        <receiver
+            android:name=".installer.CtsInstallReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.mingdai.toTool.CTS_INSTALL_RESULT" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".fakecall.FakeCallBootReceiver"
             android:exported="true">
