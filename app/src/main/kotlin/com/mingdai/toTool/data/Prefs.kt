@@ -139,6 +139,13 @@ class Prefs(context: Context) {
         sp.edit().remove(KEY_FFMPEG_HISTORY).apply()
     }
 
+    /** 首次启动引导是否已经完成。 */
+    fun guideShown(): Boolean = sp.getBoolean(KEY_GUIDE_SHOWN, false)
+
+    fun setGuideShown() {
+        sp.edit().putBoolean(KEY_GUIDE_SHOWN, true).apply()
+    }
+
     /** 隔空闪传：是否使用用户自定义的 6 位配对码。 */
     fun flashDropCustomCodeEnabled(): Boolean = sp.getBoolean(KEY_FLASHDROP_CUSTOM_ENABLED, false)
 

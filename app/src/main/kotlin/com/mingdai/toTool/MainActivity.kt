@@ -33,6 +33,7 @@ import com.mingdai.toTool.data.Prefs
 import com.mingdai.toTool.data.ThemeState
 import com.mingdai.toTool.data.UnitLabelState
 import com.mingdai.toTool.system.SystemUiDemoLauncher
+import com.mingdai.toTool.ui.components.FirstLaunchGuide
 import com.mingdai.toTool.ui.nav.AppNavGraph
 import com.mingdai.toTool.ui.theme.ToolyTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -53,6 +54,7 @@ class MainActivity : ComponentActivity() {
             handleIntent(intent)
         }
         setContent {
+            var showGuide by remember { mutableStateOf(!prefs.guideShown()) }
             // 这些状态对象必须 remember：否则每次重组都会新建一份，Local 提供的实例不断变化。
             val themeState = remember {
                 ThemeState(
@@ -102,6 +104,14 @@ class MainActivity : ComponentActivity() {
                             deepLinkToolId = deepLinkToolId,
                             onDeepLinkConsumed = { deepLinkToolId = null },
                         )
+                        if (showGuide) {
+                            FirstLaunchGuide(
+                                onFinish = {
+                                    prefs.setGuideShown()
+                                    showGuide = false
+                                },
+                            )
+                        }
                     }
                 }
             }
