@@ -27,8 +27,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import com.mingdai.toTool.R
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
@@ -64,6 +67,15 @@ fun FirstLaunchGuide(onFinish: () -> Unit) {
     var index by rememberSaveable { mutableIntStateOf(0) }
     val step = GuideSteps[index]
     BackHandler(onBack = onFinish)
+    // 桌面图标是自适应图标（XML），painterResource 只认 VectorDrawable 和位图，先栅格化再显示。
+    val context = LocalContext.current
+    val appIcon = remember(context) {
+        runCatching {
+            ContextCompat.getDrawable(context, R.mipmap.ic_launcher)
+                ?.toBitmap(192, 192)
+                ?.asImageBitmap()
+        }.getOrNull()
+    }
 
     Box(
         modifier = Modifier
@@ -89,14 +101,16 @@ fun FirstLaunchGuide(onFinish: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Image(
-                        painter = painterResource(R.mipmap.ic_launcher),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(16.dp)),
-                    )
-                    Spacer(Modifier.size(12.dp))
+                    if (appIcon != null) {
+                        Image(
+                            bitmap = appIcon,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(16.dp)),
+                        )
+                        Spacer(Modifier.size(12.dp))
+                    }
                     Text(
                         "使用引导",
                         style = MiuixTheme.textStyles.footnote1,
