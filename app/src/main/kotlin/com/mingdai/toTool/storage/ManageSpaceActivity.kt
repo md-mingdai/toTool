@@ -1,7 +1,13 @@
 package com.mingdai.toTool.storage
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,15 +31,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mingdai.toTool.R
+import com.mingdai.toTool.background.BackgroundTaskService
 import com.mingdai.toTool.data.Prefs
+import com.mingdai.toTool.gacha.GachaLinkService
 import com.mingdai.toTool.media.humanSize
+import com.mingdai.toTool.screencast.ScreenCastService
+import com.mingdai.toTool.system.OrientationOverlayService
+import com.mingdai.toTool.teleprompter.TeleprompterOverlayService
 import com.mingdai.toTool.ui.components.AppDialog
 import com.mingdai.toTool.ui.components.MessageCard
 import com.mingdai.toTool.ui.components.PrimaryButton
 import com.mingdai.toTool.ui.components.SecondaryButton
 import com.mingdai.toTool.ui.components.ToolBody
 import com.mingdai.toTool.ui.theme.ToolyTheme
+import com.mingdai.toTool.weaknet.WeakNetVpnService
 import java.io.File
+import java.nio.file.Files
+import kotlin.system.exitProcess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,6 +102,7 @@ private fun ManageSpaceScreen(onClose: () -> Unit) {
     var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmClearAll by remember { mutableStateOf(false) }
 
     fun refresh() {
         if (busy) return
@@ -130,6 +145,32 @@ private fun ManageSpaceScreen(onClose: () -> Unit) {
                 notice = "已清理 ${humanSize((before - after).coerceAtLeast(0L))} 缓存。"
             }
             busy = false
+        }
+    }
+
+    /**
+     * 清除应用的全部数据（等同于系统「清除数据」）：设置、数据库、脚本、历史、缓存和外部私有目录。
+     * 清完立刻结束进程——SharedPreferences / 数据库还挂在内存里，不结束进程就会被重新写回。
+     */
+    fun clearAllData() {
+        if (busy) return
+        busy = true
+        error = null
+        notice = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { wipeAllData(context) }
+            } catch (e: Exception) {
+                error = "清除数据失败：${e.message ?: e.javaClass.simpleName}"
+                busy = false
+                return@launch
+            }
+            Toast.makeText(context, "已清除全部数据", Toast.LENGTH_SHORT).show()
+            (context as? Activity)?.finishAffinity()
+            Handler(Looper.getMainLooper()).postDelayed({
+                Process.killProcess(Process.myPid())
+                exitProcess(0)
+            }, 400)
         }
     }
 
@@ -233,6 +274,18 @@ private fun ManageSpaceScreen(onClose: () -> Unit) {
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("刷新") }
+            Text(
+                "清除全部数据会删除偏好设置、数据库、脚本、历史记录、缓存和外部私有目录中的文件，" +
+                    "效果等同于系统的「清除数据」。Downloads / Pictures 里已导出的文件不受影响；" +
+                    "清除后应用会立即关闭，设置、收藏和首次启动引导都会重置。",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            SecondaryButton(
+                onClick = { confirmClearAll = true },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("清除全部数据", color = MiuixTheme.colorScheme.error) }
         }
     }
 
@@ -245,6 +298,18 @@ private fun ManageSpaceScreen(onClose: () -> Unit) {
         onConfirm = {
             confirmClear = false
             clearCache()
+        },
+    )
+    AppDialog(
+        show = confirmClearAll,
+        title = "清除全部数据？",
+        summary = "将删除应用的全部设置、数据库、脚本、历史记录、缓存和外部私有目录，然后关闭应用。" +
+            "此操作不可恢复；已导出到 Downloads / Pictures 的文件不受影响。",
+        onDismiss = { confirmClearAll = false },
+        confirmText = "清除",
+        onConfirm = {
+            confirmClearAll = false
+            clearAllData()
         },
     )
 }
@@ -304,5 +369,40 @@ private fun directorySize(file: File?): Long {
 private fun clearCacheDirs(context: Context) {
     listOfNotNull(context.cacheDir, context.externalCacheDir).forEach { dir ->
         dir.listFiles()?.forEach { it.deleteRecursively() }
+    }
+}
+
+/**
+ * 清空应用私有数据：先停掉工具启动的服务，再删除内部 dataDir 下的所有可写目录
+ * （files / databases / shared_prefs / cache / code_cache / no_backup / WebView 数据等），
+ * 以及外部私有目录 Android/data/<包名> 和 Android/media/<包名>。
+ * 调用方必须在之后结束进程，否则内存里的 SharedPreferences、数据库会把文件写回来。
+ */
+private fun wipeAllData(context: Context) {
+    listOf(
+        BackgroundTaskService::class.java,
+        ScreenCastService::class.java,
+        OrientationOverlayService::class.java,
+        TeleprompterOverlayService::class.java,
+        GachaLinkService::class.java,
+        WeakNetVpnService::class.java,
+    ).forEach { service ->
+        runCatching { context.stopService(Intent(context, service)) }
+    }
+
+    // lib 是指向已安装原生库的软链接，删不得；其它软链接也不跟随，避免误删目标。
+    val dataDir = File(context.applicationInfo.dataDir)
+    dataDir.listFiles()?.forEach { child ->
+        if (child.name == "lib") return@forEach
+        runCatching {
+            if (!Files.isSymbolicLink(child.toPath())) child.deleteRecursively()
+        }
+    }
+
+    runCatching { context.getExternalFilesDir(null)?.parentFile?.deleteRecursively() }
+    context.externalMediaDirs?.forEach { dir ->
+        runCatching {
+            if (!Files.isSymbolicLink(dir.toPath())) dir.deleteRecursively()
+        }
     }
 }
