@@ -202,7 +202,9 @@ object DownloaderController {
                 _state.value.fileName.trim().takeIf { it.isNotBlank() } ?: info.fileName,
                 "download",
             )
-            val file = withContext(Dispatchers.IO) { partFileFor(context, url) }
+            val file = withContext(Dispatchers.IO) {
+                partFileFor(context, url).also { runCatching { it.delete() } }
+            }
             val segs = if (info.ranges && info.totalBytes > 0L) {
                 splitSegments(info.totalBytes, _state.value.threads)
             } else {
@@ -279,6 +281,12 @@ object DownloaderController {
                 return
             }
             if (cancelFlag.get()) throw CancellationException("canceled")
+            if (info.ranges && info.totalBytes > 0L) {
+                val actual = target.length()
+                if (actual != info.totalBytes) {
+                    throw IOException("下载不完整：文件大小 $actual / ${info.totalBytes} 字节。")
+                }
+            }
             val result = publish(context, info, target)
             _state.update {
                 it.copy(

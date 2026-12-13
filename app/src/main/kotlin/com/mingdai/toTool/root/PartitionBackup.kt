@@ -47,8 +47,9 @@ class BackupCanceledException : Exception("已取消")
  * 导出到 下载/toTool/分区备份/<时间戳>/。输出文件属于 root，权限改成 0644 方便用户读取。
  */
 object PartitionBackup {
-    /** 常见的基带相关分区；设备上不存在的会自动忽略。 */
+    /** 常见的基带相关分区（高通 / 联发科）；设备上不存在的会自动忽略。 */
     val BASEBAND_NAMES = listOf(
+        // 高通
         "modem",
         "modemst1",
         "modemst2",
@@ -61,6 +62,14 @@ object PartitionBackup {
         "mdm1m9kefs4",
         "mdm1m9kefs5",
         "mdm1m9kefsc",
+        // 联发科
+        "nvram",
+        "nvdata",
+        "protect1",
+        "protect2",
+        "md1img",
+        "md1dsp",
+        "md1arm7",
     )
 
     const val OCDT_NAME = "ocdt"
