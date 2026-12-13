@@ -45,7 +45,7 @@ private data class GuideStep(
 private val GuideSteps = listOf(
     GuideStep(
         title = "欢迎使用 toTool",
-        body = "82 个本地工具，覆盖日常、文本、计算、设备、图片、媒体与高级功能。所有处理都在本机完成，不收集数据，也不需要账号。",
+        body = "85 个本地工具，覆盖日常、文本、计算、设备、图片、媒体与高级功能。所有处理都在本机完成，不收集数据，也不需要账号。",
     ),
     GuideStep(
         title = "快速找到工具",

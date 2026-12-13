@@ -29,6 +29,7 @@ import com.mingdai.toTool.ui.screens.tools.AdvancedRebootTool
 import com.mingdai.toTool.ui.screens.tools.BatterySpoofTool
 import com.mingdai.toTool.ui.screens.tools.BatteryDrainTool
 import com.mingdai.toTool.ui.screens.tools.DpiTool
+import com.mingdai.toTool.ui.screens.tools.DownloaderTool
 import com.mingdai.toTool.ui.screens.tools.GlobalOrientationTool
 import com.mingdai.toTool.ui.screens.tools.ImageAsciiTool
 import com.mingdai.toTool.ui.screens.tools.ImageBase64Tool
@@ -73,6 +74,7 @@ import com.mingdai.toTool.ui.screens.tools.TeleprompterTool
 import com.mingdai.toTool.ui.screens.tools.NetworkTool
 import com.mingdai.toTool.ui.screens.tools.NotificationCenterTool
 import com.mingdai.toTool.ui.screens.tools.PasswordTool
+import com.mingdai.toTool.ui.screens.tools.PartitionBackupTool
 import com.mingdai.toTool.ui.screens.tools.PercentTool
 import com.mingdai.toTool.ui.screens.tools.PixelCheckFullscreen
 import com.mingdai.toTool.ui.screens.tools.ProtractorTool
@@ -86,6 +88,7 @@ import com.mingdai.toTool.ui.screens.tools.RemoteFilesTool
 import com.mingdai.toTool.ui.screens.tools.ScreenCastTool
 import com.mingdai.toTool.ui.screens.tools.ShellTool
 import com.mingdai.toTool.ui.screens.tools.SpiritLevelTool
+import com.mingdai.toTool.ui.screens.tools.SparseImageTool
 import com.mingdai.toTool.ui.screens.tools.SplitInstallerTool
 import com.mingdai.toTool.ui.screens.tools.StopwatchTool
 import com.mingdai.toTool.ui.screens.tools.UnicodeTool
@@ -255,6 +258,8 @@ fun ToolRouter(navController: NavHostController, toolId: String) {
             "dev_flashdrop" -> FlashDropTool(padding)
             "dev_screencast" -> ScreenCastTool(padding)
             "dev_remote_files" -> RemoteFilesTool(padding)
+            "dev_downloader" -> DownloaderTool(padding)
+            "dev_sparse_image" -> SparseImageTool(padding)
             "dev_weaknet" -> WeakNetTool(padding)
             "dev_notif_hide" -> NotificationCenterTool(padding)
             "dev_gacha" -> GachaLinkTool(padding)
@@ -271,6 +276,7 @@ fun ToolRouter(navController: NavHostController, toolId: String) {
             "dev_fake_call" -> FakeCallTool(padding)
             "dev_shortcut" -> CustomShortcutTool(padding)
             "dev_shell" -> ShellTool(padding)
+            "dev_partition_backup" -> PartitionBackupTool(padding)
             "dev_wallpaper_get" -> WallpaperExtractorTool(padding)
             "dev_database" -> DatabaseTool(padding)
             "dev_wallpaper_video" -> VideoWallpaperTool(padding)

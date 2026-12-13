@@ -7,6 +7,7 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.Brightness5
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.DataArray
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.FitScreen
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.filled.InvertColors
 import androidx.compose.material.icons.filled.LinearScale
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Numbers
@@ -137,6 +140,8 @@ object ToolRegistry {
         Tool("dev_flashdrop", "隔空闪传", "手机开网页服务，电脑浏览器直接管理手机文件", ToolCategory.ADVANCED, Icons.Filled.Devices),
         Tool("dev_screencast", "浏览器投屏", "把手机屏幕映射到局域网网页，可后台运行", ToolCategory.ADVANCED, Icons.Filled.Cast),
         Tool("dev_remote_files", "远程文件管理", "连接 FTP / SFTP / WebDAV / SMB，浏览、上传和下载远程文件", ToolCategory.ADVANCED, Icons.Filled.Storage),
+        Tool("dev_downloader", "多线程下载器", "HTTP / HTTPS 分段并发下载，支持暂停续传与后台继续", ToolCategory.ADVANCED, Icons.Filled.Download),
+        Tool("dev_sparse_image", "稀疏文件生成器", "把镜像转换为 Android 稀疏镜像（.simg），或还原为普通镜像", ToolCategory.ADVANCED, Icons.Filled.Memory),
         Tool("dev_weaknet", "弱网助手", "用 TUN 转发限制应用的 TCP/UDP 带宽、延迟、抖动与丢包", ToolCategory.ADVANCED, Icons.Filled.Speed),
         Tool("dev_notif_hide", "通知管理", "查看、隐藏和导出系统通知", ToolCategory.ADVANCED, Icons.Filled.NotificationsOff),
         Tool("dev_gacha", "米游记录获取", "通过 Shizuku 从系统日志提取米游抽卡记录链接", ToolCategory.ADVANCED, Icons.Filled.SportsEsports),
@@ -153,6 +158,7 @@ object ToolRegistry {
         Tool("dev_fake_call", "模拟来电", "用系统电话界面模拟来电，支持定时、隐藏号码与接听语音", ToolCategory.ADVANCED, Icons.Filled.PhoneInTalk),
         Tool("dev_shortcut", "自定义快捷方式", "选择目标 Activity 与图标，创建桌面快捷方式", ToolCategory.DEVICE, Icons.Filled.AddToHomeScreen),
         Tool("dev_shell", "执行 Shell 指令", "执行命令或 .sh 脚本，保存脚本库与运行历史", ToolCategory.DEVICE, Icons.Filled.Terminal),
+        Tool("dev_partition_backup", "分区备份", "Root + dd 导出分区，内置基带、GPT 分区表与 OCDT 预设", ToolCategory.DEVICE, Icons.Filled.Backup),
         Tool("dev_wallpaper_get", "提取当前壁纸", "读取系统静态壁纸并导出", ToolCategory.ADVANCED, Icons.Filled.Wallpaper),
         Tool("dev_database", "数据库管理", "管理远程 MySQL / MariaDB 与 SQLite 单文件数据库", ToolCategory.ADVANCED, Icons.Filled.Storage),
         Tool("dev_wallpaper_video", "桌面视频壁纸", "将视频设为桌面动态壁纸", ToolCategory.DEVICE, Icons.Filled.VideoLibrary),
