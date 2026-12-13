@@ -513,7 +513,7 @@ object DownloaderController {
         }
     }
 
-    private fun parseTotalFromContentRange(value: String?, fallback: Long): Long {
+    private fun parseTotalFromContentRange(value: String?): Long {
         if (value == null) return -1L
         val match = Regex("bytes\\s+\\d+-\\d+/(\\d+)", RegexOption.IGNORE_CASE).find(value)
         return match?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
