@@ -1,327 +1,272 @@
 package com.mingdai.toTool.ui.screens.tools
 
+import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.system.Os
+import android.system.StructStat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.Storage
-import com.mingdai.toTool.media.AndroidSparseImage
-import com.mingdai.toTool.media.ConvertCanceledException
-import com.mingdai.toTool.media.ConvertException
-import com.mingdai.toTool.media.baseNameOf
-import com.mingdai.toTool.media.copyUriToTemp
-import com.mingdai.toTool.media.friendlyError
 import com.mingdai.toTool.media.humanSize
-import com.mingdai.toTool.media.publishToDownloads
 import com.mingdai.toTool.media.queryFileName
-import com.mingdai.toTool.media.queryFileSize
-import com.mingdai.toTool.ui.components.KeepScreenOn
-import com.mingdai.toTool.ui.components.LabeledPickerCard
+import com.mingdai.toTool.media.sanitizeFileName
 import com.mingdai.toTool.ui.components.MessageCard
 import com.mingdai.toTool.ui.components.PrimaryButton
 import com.mingdai.toTool.ui.components.ResultBox
-import com.mingdai.toTool.ui.components.SecondaryButton
 import com.mingdai.toTool.ui.components.SelectChip
 import com.mingdai.toTool.ui.components.ToolBody
-import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private enum class SparseMode(val label: String) {
-    TO_SPARSE("生成稀疏镜像"),
-    TO_RAW("还原普通镜像"),
+private enum class SizeUnit(val label: String, val bytes: Long) {
+    MB("MB", 1024L * 1024L),
+    GB("GB", 1024L * 1024L * 1024L),
 }
 
+private const val MAX_HOLE_BYTES = 4L * 1024 * 1024 * 1024 * 1024 // 4 TiB
+
+private data class HoleFileResult(
+    val uri: Uri,
+    val name: String,
+    val path: String?,
+    val apparentBytes: Long,
+    val allocatedBytes: Long,
+)
+
 /**
- * 稀疏文件生成器：把 raw 镜像转换成 Android 稀疏镜像（.simg，只保存非零块），
- * 或把稀疏镜像还原成普通镜像。适合处理分区备份导出的大文件。
+ * 稀疏文件生成器：创建一个「表观大小」很大、实际数据块几乎为 0 的空洞文件。
+ * 通过系统文件选择器确定保存位置，再用 ftruncate 扩展长度——不写入数据，
+ * 在支持稀疏的本地文件系统（f2fs / ext4 等）上不会真正占用空间。
  */
 @Composable
-fun SparseImageTool(padding: androidx.compose.foundation.layout.PaddingValues) {
+fun SparseImageTool(padding: PaddingValues) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val canceled = remember { AtomicBoolean(false) }
-    var mode by remember { mutableStateOf(SparseMode.TO_SPARSE) }
-    var sourceUri by remember { mutableStateOf<Uri?>(null) }
-    var sourceName by remember { mutableStateOf<String?>(null) }
-    var sourceSize by remember { mutableStateOf(-1L) }
-    var isSparse by remember { mutableStateOf(false) }
-    var probed by remember { mutableStateOf(false) }
-    var running by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf<Float?>(null) }
-    var stage by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf<String?>(null) }
+    var name by rememberSaveable { mutableStateOf("sparse_file.bin") }
+    var sizeText by rememberSaveable { mutableStateOf("1") }
+    var unit by rememberSaveable { mutableStateOf(SizeUnit.GB) }
+    var busy by remember { mutableStateOf(false) }
+    var pendingBytes by remember { mutableLongStateOf(0L) }
+    var result by remember { mutableStateOf<HoleFileResult?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    fun resetOutputs() {
-        result = null
-        notice = null
-        error = null
-        progress = null
-    }
+    val sizeBytes = parseSize(sizeText, unit)
+    val sizeValid = sizeBytes != null && sizeBytes >= 1L && sizeBytes <= MAX_HOLE_BYTES
 
-    fun switchMode(next: SparseMode) {
-        if (running || next == mode) return
-        mode = next
-        resetOutputs()
-    }
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        sourceUri = uri
-        sourceName = queryFileName(context, uri)
-        sourceSize = queryFileSize(context, uri)
-        resetOutputs()
-        isSparse = false
-        probed = false
-    }
-
-    LaunchedEffect(sourceUri) {
-        val uri = sourceUri ?: return@LaunchedEffect
-        isSparse = withContext(Dispatchers.IO) {
-            runCatching {
-                val header = ByteArray(4)
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    var read = 0
-                    while (read < 4) {
-                        val n = input.read(header, read, 4 - read)
-                        if (n < 0) break
-                        read += n
-                    }
-                    read == 4 && AndroidSparseImage.looksSparse(header)
-                } ?: false
-            }.getOrDefault(false)
+    val creator = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        val size = pendingBytes
+        if (uri == null) {
+            busy = false
+            notice = "已取消创建"
+            return@rememberLauncherForActivityResult
         }
-        probed = true
-    }
-
-    KeepScreenOn(running)
-    DisposableEffect(Unit) { onDispose { canceled.set(true) } }
-
-    fun start() {
-        val uri = sourceUri ?: return
-        if (running) return
-        canceled.set(false)
-        running = true
-        resetOutputs()
-        stage = if (mode == SparseMode.TO_SPARSE) "正在生成稀疏镜像…" else "正在还原普通镜像…"
         scope.launch {
-            var tempIn: File? = null
-            var tempOut: File? = null
             try {
-                val outcome = withContext(Dispatchers.IO) {
-                    val workDir = (context.externalCacheDir ?: context.cacheDir).apply { mkdirs() }
-                    val input = copyUriToTemp(
-                        context = context,
-                        uri = uri,
-                        dir = workDir,
-                        totalBytes = sourceSize,
-                        canceled = canceled,
-                        prefix = "sparse_in_",
-                        onProgress = { p ->
-                            stage = "读取文件…"
-                            progress = p?.let { it * 0.1f }
-                        },
-                    )
-                    tempIn = input
-                    if (mode == SparseMode.TO_SPARSE) {
-                        val output = File(workDir, "sparse_out_${System.nanoTime()}.simg")
-                        tempOut = output
-                        stage = "重新打包为稀疏镜像…"
-                        val (sparseBytes, rawBytes) = AndroidSparseImage.toSparse(
-                            input,
-                            output,
-                            canceled,
-                        ) { p ->
-                            progress = p?.let { 0.1f + it * 0.8f }
-                        }
-                        stage = "保存到下载目录…"
-                        val named = File(workDir, "${baseNameOf(sourceName ?: "image")}.simg")
-                        if (!output.renameTo(named)) {
-                            output.copyTo(named, overwrite = true)
-                            output.delete()
-                        }
-                        tempOut = named
-                        val published = publishToDownloads(
-                            context,
-                            named,
-                            "application/octet-stream",
-                            canceled,
-                        ) { }
-                        tempOut = null
-                        val path = published.path
-                            ?: throw ConvertException(published.error ?: "保存失败")
-                        path to "已生成稀疏镜像：${humanSize(rawBytes)} → ${humanSize(sparseBytes)}"
-                    } else {
-                        if (!AndroidSparseImage.looksSparse(input)) {
-                            throw ConvertException("选中的不是 Android 稀疏镜像（magic 不匹配）。")
-                        }
-                        val output = File(workDir, "sparse_out_${System.nanoTime()}.img")
-                        tempOut = output
-                        stage = "还原为普通镜像…"
-                        val rawBytes = AndroidSparseImage.toRaw(input, output, canceled) { p ->
-                            progress = p?.let { 0.1f + it * 0.8f }
-                        }
-                        stage = "保存到下载目录…"
-                        val named = File(workDir, "${baseNameOf(sourceName ?: "image")}.img")
-                        if (!output.renameTo(named)) {
-                            output.copyTo(named, overwrite = true)
-                            output.delete()
-                        }
-                        tempOut = named
-                        val published = publishToDownloads(
-                            context,
-                            named,
-                            "application/octet-stream",
-                            canceled,
-                        ) { }
-                        tempOut = null
-                        val path = published.path
-                            ?: throw ConvertException(published.error ?: "保存失败")
-                        path to "已还原为普通镜像（按 4 KB 块对齐，共 ${humanSize(rawBytes)}）"
-                    }
+                val outcome = withContext(Dispatchers.IO) { createHoleFile(context, uri, size) }
+                result = outcome
+                notice = if (outcome.allocatedBytes < outcome.apparentBytes / 2) {
+                    "已创建空洞文件，实际只占用 ${humanSize(outcome.allocatedBytes)}。"
+                } else {
+                    "文件已创建，但目标提供方没有保留空洞，实际占用了 ${humanSize(outcome.allocatedBytes)}。"
                 }
-                result = outcome.first
-                notice = outcome.second
-                progress = 1f
-            } catch (e: ConvertCanceledException) {
-                notice = "已取消"
             } catch (e: Exception) {
-                error = friendlyError(e)
+                error = e.message ?: e.javaClass.simpleName
             } finally {
-                tempIn?.delete()
-                tempOut?.delete()
-                canceled.set(false)
-                progress = null
-                running = false
-                stage = ""
+                busy = false
             }
         }
+    }
+
+    fun start() {
+        if (busy || !sizeValid) return
+        val clean = sanitizeFileName(name.trim(), "sparse_file")
+        val suggested = if (clean.contains('.')) clean else "$clean.bin"
+        pendingBytes = sizeBytes ?: return
+        busy = true
+        error = null
+        notice = null
+        result = null
+        creator.launch(suggested)
     }
 
     ToolBody(padding) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SparseMode.entries.forEach { option ->
-                SelectChip(
-                    selected = mode == option,
-                    onClick = { switchMode(option) },
-                    label = option.label,
-                    enabled = !running,
-                )
-            }
-        }
-        LabeledPickerCard(
-            title = if (mode == SparseMode.TO_SPARSE) "普通镜像" else "稀疏镜像",
-            value = sourceName ?: if (mode == SparseMode.TO_SPARSE) "选择 raw / img / bin 文件…" else "选择 .simg 文件…",
-            supporting = buildString {
-                if (sourceSize >= 0L) append(humanSize(sourceSize))
-                if (sourceName != null) {
-                    if (isNotEmpty()) append(" · ")
-                    append(if (isSparse) "检测为稀疏镜像" else "检测为普通镜像")
-                }
-            }.ifBlank { null },
-            icon = if (mode == SparseMode.TO_SPARSE) Icons.Filled.Storage else Icons.Filled.Memory,
-            onClick = { picker.launch("*/*") },
-            enabled = !running,
+        val colors = MiuixTheme.colorScheme
+        TextField(
+            value = name,
+            onValueChange = { name = it.take(120) },
+            label = "文件名",
+            singleLine = true,
+            enabled = !busy,
             modifier = Modifier.fillMaxWidth(),
         )
-
-        if (sourceName != null && mode == SparseMode.TO_SPARSE && isSparse) {
-            MessageCard(
-                title = "已经是稀疏镜像",
-                message = "这个文件看起来已经是 Android 稀疏镜像，直接转换会得到无意义的结果；请切换到「还原普通镜像」。",
-                container = MiuixTheme.colorScheme.errorContainer,
-                content = MiuixTheme.colorScheme.onErrorContainer,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TextField(
+                value = sizeText,
+                onValueChange = { next ->
+                    // 只允许数字和一个小数点，最多 9 位。
+                    val cleaned = next.filter { it.isDigit() || it == '.' }
+                    val firstDot = cleaned.indexOf('.')
+                    sizeText = if (firstDot < 0) cleaned.take(9) else {
+                        cleaned.substring(0, firstDot + 1) +
+                            cleaned.substring(firstDot + 1).replace(".", "").take(3)
+                    }
+                },
+                label = "表观大小",
+                singleLine = true,
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
             )
-        }
-        if (sourceName != null && mode == SparseMode.TO_RAW && !isSparse) {
-            MessageCard(
-                title = "不是稀疏镜像",
-                message = "没有找到稀疏镜像头（magic 0xED26FF3A）。如果你要备份普通镜像，请切换到「生成稀疏镜像」。",
-                container = MiuixTheme.colorScheme.errorContainer,
-                content = MiuixTheme.colorScheme.onErrorContainer,
-            )
-        }
-
-        if (running) {
-            LinearProgressIndicator(progress = progress, modifier = Modifier.fillMaxWidth())
-            Text(
-                stage.ifBlank { "正在处理…" },
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            SecondaryButton(
-                onClick = { canceled.set(true) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("取消") }
-        }
-
-        result?.let { ResultBox(text = it, label = "已保存到") }
-        notice?.let {
-            MessageCard(
-                title = null,
-                message = it,
-                container = MiuixTheme.colorScheme.secondaryContainer,
-                content = MiuixTheme.colorScheme.onSecondaryContainer,
-            )
-        }
-        error?.let {
-            MessageCard(
-                title = "稀疏镜像",
-                message = it,
-                container = MiuixTheme.colorScheme.errorContainer,
-                content = MiuixTheme.colorScheme.onErrorContainer,
-            )
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text("关于稀疏镜像", style = MiuixTheme.textStyles.body2)
-                Text(
-                    "Android 稀疏镜像（.simg）把全零块记为跳过，体积通常比 raw 镜像小很多；" +
-                        "生成/还原都按 4096 字节块处理，设计为直接用于 fastboot flash 的镜像。" +
-                        "普通图片或压缩包不能转换。",
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            SizeUnit.entries.forEach { option ->
+                SelectChip(
+                    selected = unit == option,
+                    onClick = { unit = option },
+                    label = option.label,
+                    enabled = !busy,
                 )
             }
+        }
+        Text(
+            if (sizeValid) "将创建表观大小 ${humanSize(sizeBytes ?: 0L)} 的空洞文件"
+            else "请输入 1 B – 4 TiB 之间的大小",
+            style = MiuixTheme.textStyles.footnote1,
+            color = if (sizeValid) colors.onSurfaceVariantSummary else colors.error,
+        )
+
+        if (busy) {
+            LinearProgressIndicator(progress = null, modifier = Modifier.fillMaxWidth())
+            Text(
+                "正在创建…",
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.onSurfaceVariantSummary,
+            )
         }
 
         PrimaryButton(
             onClick = { start() },
-            enabled = !running && sourceUri != null &&
-                !(mode == SparseMode.TO_SPARSE && probed && isSparse) &&
-                !(mode == SparseMode.TO_RAW && probed && !isSparse),
+            enabled = !busy && sizeValid,
             modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(if (running) "处理中…" else if (mode == SparseMode.TO_SPARSE) "生成稀疏镜像" else "还原普通镜像")
+        ) { Text(if (busy) "创建中…" else "选择位置并创建") }
+
+        result?.let { outcome ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(outcome.name, style = MiuixTheme.textStyles.body1)
+                    Text(
+                        "表观大小 ${humanSize(outcome.apparentBytes)} · 实际占用 ${humanSize(outcome.allocatedBytes)}",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = colors.onSurfaceVariantSummary,
+                    )
+                    if (outcome.allocatedBytes >= outcome.apparentBytes / 2) {
+                        Text(
+                            "目标文件系统/提供方没有保留空洞，文件已实际占用空间。空洞文件只适用于本地 f2fs / ext4 等支持稀疏的存储。",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = colors.error,
+                        )
+                    }
+                }
+            }
+            ResultBox(
+                text = outcome.path ?: outcome.uri.toString(),
+                label = "文件",
+            )
         }
+        notice?.let {
+            MessageCard(
+                title = null,
+                message = it,
+                container = colors.secondaryContainer,
+                content = colors.onSecondaryContainer,
+            )
+        }
+        error?.let {
+            MessageCard(
+                title = "创建失败",
+                message = it,
+                container = colors.errorContainer,
+                content = colors.onErrorContainer,
+            )
+        }
+
+        Text(
+            "空洞文件（sparse file）用 ftruncate 扩展长度而不写入数据，表观大小很大、实际占用接近 0，" +
+                "常用于测试磁盘、占位或验证稀疏文件行为。创建时由系统文件选择器决定保存位置；" +
+                "保存到云盘、MTP / Windows 复制、压缩或上传时，空洞会被填成真实数据，可能瞬间占满空间。",
+            style = MiuixTheme.textStyles.footnote2,
+            color = colors.onSurfaceVariantSummary,
+        )
+    }
+}
+
+private fun parseSize(text: String, unit: SizeUnit): Long? {
+    val value = text.toDoubleOrNull() ?: return null
+    if (!value.isFinite() || value <= 0.0) return null
+    val bytes = value * unit.bytes
+    if (bytes > MAX_HOLE_BYTES.toDouble()) return null
+    return bytes.toLong().coerceAtLeast(1L)
+}
+
+private fun createHoleFile(context: Context, uri: Uri, sizeBytes: Long): HoleFileResult {
+    var stat: StructStat? = null
+    val descriptor = context.contentResolver.openFileDescriptor(uri, "rw")
+        ?: throw IOException("无法打开目标文件")
+    descriptor.use { pfd ->
+        val fd = pfd.fileDescriptor
+        Os.ftruncate(fd, sizeBytes)
+        runCatching { Os.fsync(fd) }
+        stat = Os.fstat(fd)
+    }
+    val st = stat ?: throw IOException("无法读取文件状态")
+    return HoleFileResult(
+        uri = uri,
+        name = runCatching { queryFileName(context, uri) }.getOrDefault("sparse_file"),
+        path = readablePath(uri),
+        apparentBytes = st.st_size,
+        allocatedBytes = st.st_blocks * 512L,
+    )
+}
+
+/** 尽量把 externalstorage 的 document URI 还原成用户能看懂的绝对路径。 */
+private fun readablePath(uri: Uri): String? {
+    if (uri.authority != "com.android.externalstorage.documents") return null
+    val id = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return null
+    val parts = id.split(":", limit = 2)
+    val volume = parts[0]
+    val relative = parts.getOrElse(1) { "" }
+    return when (volume) {
+        "primary" -> "/storage/emulated/0/$relative"
+        else -> "/storage/$volume/$relative"
     }
 }

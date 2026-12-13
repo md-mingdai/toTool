@@ -141,7 +141,7 @@ object ToolRegistry {
         Tool("dev_screencast", "浏览器投屏", "把手机屏幕映射到局域网网页，可后台运行", ToolCategory.ADVANCED, Icons.Filled.Cast),
         Tool("dev_remote_files", "远程文件管理", "连接 FTP / SFTP / WebDAV / SMB，浏览、上传和下载远程文件", ToolCategory.ADVANCED, Icons.Filled.Storage),
         Tool("dev_downloader", "多线程下载器", "HTTP / HTTPS 分段并发下载，支持暂停续传与后台继续", ToolCategory.ADVANCED, Icons.Filled.Download),
-        Tool("dev_sparse_image", "稀疏文件生成器", "把镜像转换为 Android 稀疏镜像（.simg），或还原为普通镜像", ToolCategory.ADVANCED, Icons.Filled.Memory),
+        Tool("dev_sparse_image", "稀疏文件生成器", "创建指定表观大小的空洞文件，实际占用接近 0", ToolCategory.ADVANCED, Icons.Filled.Memory),
         Tool("dev_weaknet", "弱网助手", "用 TUN 转发限制应用的 TCP/UDP 带宽、延迟、抖动与丢包", ToolCategory.ADVANCED, Icons.Filled.Speed),
         Tool("dev_notif_hide", "通知管理", "查看、隐藏和导出系统通知", ToolCategory.ADVANCED, Icons.Filled.NotificationsOff),
         Tool("dev_gacha", "米游记录获取", "通过 Shizuku 从系统日志提取米游抽卡记录链接", ToolCategory.ADVANCED, Icons.Filled.SportsEsports),
