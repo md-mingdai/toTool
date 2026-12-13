@@ -198,7 +198,10 @@ object DownloaderController {
         val url = _state.value.url
         try {
             val info = withContext(Dispatchers.IO) { probeDownload(url) }
-            val name = _state.value.fileName.ifBlank { info.fileName }
+            val name = sanitizeFileName(
+                _state.value.fileName.trim().takeIf { it.isNotBlank() } ?: info.fileName,
+                "download",
+            )
             val file = withContext(Dispatchers.IO) { partFileFor(context, url) }
             val segs = if (info.ranges && info.totalBytes > 0L) {
                 splitSegments(info.totalBytes, _state.value.threads)
@@ -308,12 +311,24 @@ object DownloaderController {
 
     private suspend fun publish(context: Context, info: PreparedDownload, file: File): String {
         _state.update { it.copy(phase = DownloadPhase.SAVING, speedBytesPerSec = 0L) }
+        // 临时文件是 hash.part；保存到下载目录前先改成真实文件名（同目录 rename 不复制数据）。
+        val parent = file.parentFile ?: context.cacheDir
+        val named = File(parent, info.fileName)
+        runCatching { if (named.exists()) named.delete() }
+        val renamed = runCatching { file.renameTo(named) }.getOrDefault(false)
+        val source = if (renamed) named else file
         val result = withContext(Dispatchers.IO) {
-            publishToDownloads(context, file, "application/octet-stream", cancelFlag) { }
+            publishToDownloads(context, source, "application/octet-stream", cancelFlag) { }
         }
         if (cancelFlag.get()) throw CancellationException("canceled")
         val path = result.path
-        if (path != null) return path
+        if (path != null) {
+            if (renamed) file.delete()
+            partFile = null
+            return path
+        }
+        // 保存失败时把文件改回 .part，保留分段进度以便重试。
+        if (renamed) runCatching { named.renameTo(file) }
         // Android 9 / MediaStore 失败：退回到应用私有下载目录，至少文件能留下。
         val fallbackDir = (context.getExternalFilesDir("downloads") ?: context.filesDir)
             .apply { mkdirs() }
@@ -323,6 +338,7 @@ object DownloaderController {
             file.delete()
         }
         _state.update { it.copy(notice = "无法写入系统下载目录：${result.error ?: "未知错误"}，已保存到应用目录。") }
+        partFile = null
         return fallback.absolutePath
     }
 
@@ -477,9 +493,9 @@ object DownloaderController {
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("无法连接：HTTP $code")
             val finalUrl = conn.url?.toString() ?: rawUrl
-            val ranges = code == HttpURLConnection.HTTP_PARTIAL
-            val total = if (ranges) {
-                parseTotalFromContentRange(conn.getHeaderField("Content-Range"), conn.contentLengthLong)
+            val ranged = code == HttpURLConnection.HTTP_PARTIAL
+            val total = if (ranged) {
+                parseTotalFromContentRange(conn.getHeaderField("Content-Range"))
             } else {
                 conn.contentLengthLong
             }
@@ -491,16 +507,16 @@ object DownloaderController {
                 headerName ?: urlName.takeIf { it.isNotBlank() } ?: "download",
                 "download",
             )
-            return PreparedDownload(finalUrl, total, ranges, name)
+            return PreparedDownload(finalUrl, total, ranged && total > 0L, name)
         } finally {
             conn.disconnect()
         }
     }
 
     private fun parseTotalFromContentRange(value: String?, fallback: Long): Long {
-        if (value == null) return fallback
+        if (value == null) return -1L
         val match = Regex("bytes\\s+\\d+-\\d+/(\\d+)", RegexOption.IGNORE_CASE).find(value)
-        return match?.groupValues?.getOrNull(1)?.toLongOrNull() ?: fallback
+        return match?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
     }
 
     private fun fileNameFromDisposition(value: String?): String? {
