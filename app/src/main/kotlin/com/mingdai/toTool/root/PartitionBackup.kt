@@ -282,7 +282,7 @@ object PartitionBackup {
         context: Context,
         script: String,
         run: HighPermissionRun,
-        onLine: (String) -> Unit,
+        onLine: (String) -> Unit = {},
     ): Int = HighPermissionManager.execute(
         context = context,
         script = script,
