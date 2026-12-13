@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import android.os.Environment
 import com.mingdai.toTool.media.humanSize
 import com.mingdai.toTool.permission.HighPermissionManager
 import com.mingdai.toTool.permission.HighPermissionStrategy
@@ -116,6 +117,9 @@ fun PartitionBackupTool(padding: PaddingValues) {
     val chosen = partitions.filter { it.key in selected }
     val chosenBytes = chosen.sumOf { it.size.coerceAtLeast(0L) }
     val hasBig = chosen.any { it.name in BIG_PARTITIONS }
+    val freeBytes = remember(partitions) {
+        runCatching { Environment.getExternalStorageDirectory().usableSpace }.getOrDefault(0L)
+    }
 
     ToolBody(padding) {
         val colors = MiuixTheme.colorScheme
@@ -231,6 +235,13 @@ fun PartitionBackupTool(padding: PaddingValues) {
                     if (hasBig) {
                         Text(
                             "注意：已选择 userdata / super / metadata 等大分区，备份会非常慢并占用大量空间。",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = colors.error,
+                        )
+                    }
+                    if (chosenBytes > 0L && freeBytes in 1 until chosenBytes) {
+                        Text(
+                            "可用空间不足：备份约需 ${humanSize(chosenBytes)}，当前只剩 ${humanSize(freeBytes)}。",
                             style = MiuixTheme.textStyles.footnote2,
                             color = colors.error,
                         )

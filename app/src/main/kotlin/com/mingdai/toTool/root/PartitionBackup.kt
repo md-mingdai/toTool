@@ -131,10 +131,20 @@ object PartitionBackup {
     /** 选中项里属于某个预设组。 */
     fun presetMatches(all: List<PartitionEntry>, preset: Preset): List<PartitionEntry> =
         when (preset) {
-            Preset.BASEBAND -> all.filter { it.name in BASEBAND_NAMES }
+            Preset.BASEBAND -> all.filter { entry -> isBaseband(entry.name) }
             Preset.GPT -> all.filter { it.isGpt || it.name in setOf("gpt", "primary_gpt", "backup_gpt") }
             Preset.OCDT -> all.filter { it.name == OCDT_NAME }
         }
+
+    /** 精确名单之外的常见变体（双卡 modem_1、不同平台的 nvram / protect 等）也归入基带预设。 */
+    private fun isBaseband(name: String): Boolean =
+        name in BASEBAND_NAMES ||
+            name.startsWith("modem") ||
+            name.startsWith("mdm1m9kefs") ||
+            name.startsWith("md1") ||
+            name.startsWith("nvram") ||
+            name.startsWith("nvdata") ||
+            name.startsWith("protect")
 
     enum class Preset { BASEBAND, GPT, OCDT }
 
